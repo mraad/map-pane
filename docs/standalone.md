@@ -49,10 +49,11 @@ mappane/bin/map-pane --browser # open the map in the default browser
 ```
 
 `mappane/bin/map-pane` first looks for a running map bridge of your user, for example the bridge of another pane or of `--browser`.
-If one answers, the pane shows that map. If none answers, the launcher starts a bridge on a free port.
+If one answers, the pane shows that map. If the launcher finds no running bridge, it starts one on a free port.
+If discovery fails or takes more than five seconds, the launcher reports an error and exits.
 
 With `--browser`, the launcher opens the map page in the default browser and prints `{"url": ...}`.
-If no bridge answers, it starts one in the background. That bridge continues after the launcher stops.
+If discovery finds no running bridge, the launcher starts one in the background. That bridge continues after the launcher stops.
 
 ## 3. Use the pane
 
@@ -183,7 +184,7 @@ await map.command({ op: "extent", args: {} })              // one bridge op
 ```
 
 - `run(argv, { stdin, socket })` takes the same words as `map-command`. Relative paths resolve from the current folder.
-- `connect({ socket })` gives `command({ op, args })`, `info()` and `clear()`.
+- `connect({ socket })` gives `command({ op, args })`, `info(signal?)` and `clear()`.
 - In the Claude Code code-mode REPL there is no `import`: call `map-command` through `$`.
 
 Full guide, with the code-mode helper, recipes, a worked example and the API reference: [code-mode.md](code-mode.md).

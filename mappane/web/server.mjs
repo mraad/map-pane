@@ -45,9 +45,8 @@ const msFromEnv = (name, fallback) => (Number(process.env[name]) > 0 ? Number(pr
 // MAP_PANE_JS_TIMEOUT_MS is for the tests only (a frozen page in 0.2 s, not 65 s): a value under 60 s breaks that rule.
 const TIMEOUT_MS = { add_layer: 60000, graphics: 60000, save_webmap: 60000, zoom: 30000, screenshot: 30000, run_js: msFromEnv('MAP_PANE_JS_TIMEOUT_MS', 65000) }
 const DEFAULT_TIMEOUT_MS = msFromEnv('MAP_PANE_TIMEOUT_MS', 15000)
-// Commands that do not change what the map holds: never logged, never replayed.
-// login carries a token: it never reaches the log or the disk (a reload needs a new login).
-const READ_ONLY = new Set(['go_to', 'screenshot', 'extent', 'zoom', 'login', 'save_webmap', 'get_basemap', 'list_basemaps'])
+// Ops excluded from the command log. The bridge replays login separately from memory.
+const UNLOGGED_OPS = new Set(['go_to', 'screenshot', 'extent', 'zoom', 'login', 'save_webmap', 'get_basemap', 'list_basemaps'])
 
 // Inline GeoJSON and screenshots are written here; the folder goes when the bridge stops.
 const DATA = mkdtempSync(join(tmpdir(), 'map-pane-data-'))
@@ -303,7 +302,7 @@ const handler = async (req, res) => {
       // Preparation can finish out of order: replay ids must follow delivery order.
       entry.id = nextId++
       // run_js code that only reads the map says so (readOnly): it is not replayed on later pages.
-      const isLogged = !READ_ONLY.has(entry.op) && !(entry.op === 'run_js' && entry.args.readOnly === true)
+      const isLogged = !UNLOGGED_OPS.has(entry.op) && !(entry.op === 'run_js' && entry.args.readOnly === true)
       // Logged before it is sent, so a page that connects meanwhile gets it in its replay.
       if (isLogged) log.push(entry)
       // Saving writes to the portal: never run it on a second page, even if the first fails.
@@ -386,23 +385,16 @@ function listenSocket() {
   } catch (err) {
     return console.error(`command socket: ${err.message}`)
   }
-  if (IS_WINDOWS) {
-    // A named pipe is not a file: no mode, nothing to remove. The registry file tells the CLI its name.
-    commands.listen(SOCKET, () => {
-      registerPipe(process.pid, SOCKET)
-      socketReady = true
-      console.log(`SOCKET ${SOCKET}`)
-    })
-    process.on('exit', () => unregisterPipe(process.pid))
-    return
-  }
-  rmSync(SOCKET, { force: true }) // left by a killed bridge with the same pid
+  if (!IS_WINDOWS) rmSync(SOCKET, { force: true }) // left by a killed bridge with the same pid
   commands.listen(SOCKET, () => {
-    chmodSync(SOCKET, 0o600)
+    // Windows clients discover the named pipe through its registry file.
+    if (IS_WINDOWS) registerPipe(process.pid, SOCKET)
+    else chmodSync(SOCKET, 0o600)
     socketReady = true
     console.log(`SOCKET ${SOCKET}`)
   })
-  process.on('exit', () => rmSync(SOCKET, { force: true }))
+  if (IS_WINDOWS) process.on('exit', () => unregisterPipe(process.pid))
+  else process.on('exit', () => rmSync(SOCKET, { force: true }))
 }
 
 server.on('error', err => {

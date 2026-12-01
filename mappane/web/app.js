@@ -1,6 +1,6 @@
 // The map page: runs the bridge's commands one at a time (SSE /events -> POST /ack). No build step.
-import { portalBasemaps, portalItem, portalUrl, runMapCommand } from './map-commands.js'
-import { BASEMAPS, ITEM_ID } from './commands.js'
+import { addGraphics, goToLocation, login, portalBasemaps, portalItem, portalUrl, saveWebMap } from './map-commands.js'
+import { BASEMAPS, ITEM_ID, KEYLESS } from './commands.js'
 import { toGraphics } from './geojson.js'
 
 const [Graphic, GraphicsLayer, reactiveUtils, IdentityManager] = await Promise.all(
@@ -53,15 +53,8 @@ function snapshot() {
   }
 }
 
-// Basemaps that need no API key: Esri raster tiles from services.arcgisonline.com, [base, labels].
+// Base URL of the keyless Esri raster tiles; KEYLESS (commands.js) names the services under it.
 const TILES = 'https://services.arcgisonline.com/arcgis/rest/services'
-const KEYLESS = {
-  'dark-gray': ['Canvas/World_Dark_Gray_Base', 'Canvas/World_Dark_Gray_Reference'],
-  'light-gray': ['Canvas/World_Light_Gray_Base', 'Canvas/World_Light_Gray_Reference'],
-  imagery: ['World_Imagery', 'Reference/World_Boundaries_and_Places'],
-  topo: ['World_Topo_Map'],
-  streets: ['World_Street_Map'],
-}
 
 const abs = u => new URL(u, location.href).href
 const needUrl = a => {
@@ -243,7 +236,7 @@ const ops = {
     const tiles = Object.hasOwn(KEYLESS, basemap) ? KEYLESS[basemap] : undefined
     // Without a token the SDK waits for an interactive sign-in that a pane cannot show: fail now instead.
     if (!tiles && basemap.includes('/') && !apiKey && !IdentityManager.credentials.length) {
-      throw new Error(`"${basemap}" is a basemap style and needs a sign-in (bin/map-command login) or the page opened with ?apiKey=. Without one use: osm, ${Object.keys(KEYLESS).join(', ')}, or another legacy id from bin/map-command basemap list.`)
+      throw new Error(`"${basemap}" is a basemap style and needs a sign-in (bin/map-command login) or the page opened with ?apiKey=. Without one use: osm, ${BASEMAPS.keyless.join(', ')}, or another legacy id from bin/map-command basemap list.`)
     }
     const previous = map.basemap
     try {
@@ -296,7 +289,7 @@ const ops = {
 
   // location: a place or address, found by the World Geocoding service.
   async go_to({ center, zoom, layerId, location }, { replay }) {
-    if (location !== undefined) return runMapCommand(view, { command: 'go_to', mode: 'location', location })
+    if (location !== undefined) return goToLocation(view, location)
     const target = layerId ? await extentOf(findLayer(layerId)) : { ...(center ? { center } : {}), ...(zoom != null ? { zoom } : {}) }
     await view.goTo(target, { animate: !replay })
     return { extent: view.extent.toJSON() }
@@ -305,9 +298,9 @@ const ops = {
   // GeoJSON (or GeoPackage tables, converted by the bridge) as client-side layers: one geometry type
   // gives a FeatureLayer (legend entry, popups, renderer, labels); mixed geometry stays graphics.
   async graphics(args, { layerId }) {
-    return runMapCommand(view, { ...args, command: 'graphics', layerId })
+    return addGraphics(view, args, layerId)
   },
-  async extent() { return runMapCommand(view, { command: 'extent' }) },
+  async extent() { return view.extent.toJSON() },
   // One layer by id or title (queryExtent honours its filter), or all layers.
   async zoom({ layer }) {
     const layers = layer ? [findLayer(layer)] : map.layers.toArray()
@@ -318,8 +311,8 @@ const ops = {
     await view.goTo(targets)
     return view.extent.toJSON()
   },
-  async login(args) { return runMapCommand(view, { ...args, command: 'login' }) },
-  async save_webmap({ title }) { return runMapCommand(view, { command: 'save-webmap', title }) },
+  async login(args) { return login(IdentityManager, args) },
+  async save_webmap(args) { return saveWebMap(view, args) },
 
   // The body of an async function with view, map, layerId and signal in scope. Its return value and
   // console lines answer; a throw or the deadline fails the command (the bridge then drops it from the log).

@@ -291,7 +291,7 @@ A client of one map. It looks up the socket on every call, so it follows a map t
 | Method | Does |
 |---|---|
 | `command({ op, args })` | Sends one bridge op and resolves its `result`. Ops and their args: [architecture.md](architecture.md#ops); `toOp` shows how each CLI command maps to one. |
-| `info()` | `{ url, pid, socket }` |
+| `info(signal?)` | `{ url, pid, socket }`; an `AbortSignal` bounds the wait. |
 | `clear()` | Clears the map; resolves the state. |
 
 ```js

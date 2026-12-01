@@ -19,7 +19,8 @@ const PANE = fileURLToPath(new URL("../pane/pane.mjs", import.meta.url));
 // Bridge started by --browser: {pid, url, log, socket} as JSON.
 const BROWSER_STATE = join(tmpdir(), `map-pane-browser-${ownerId()}`);
 const START_TIMEOUT_MS = 15_000;
-// Longer than one launcher can hold the lock.
+const DISCOVERY_TIMEOUT_MS = 5_000;
+// Longer than one launcher can hold the lock: discovery (5 s), a start (17 s) and --close (10 s) are each bounded.
 const LOCK_TIMEOUT_MS = 30_000;
 
 /**
@@ -41,7 +42,12 @@ async function locked(fn) {
 }
 
 /** {url, pid, socket} of the running bridge (the one the CLI targets), or undefined. */
-const runningBridge = () => connect().info().catch(() => undefined);
+const runningBridge = () => connect().info(AbortSignal.timeout(DISCOVERY_TIMEOUT_MS)).catch((error) => {
+  // A bridge that is exiting can accept the connection and drop it unanswered: it is gone.
+  if (error.noMap || ["ECONNRESET", "EPIPE"].includes(error.code)) return undefined;
+  const at = error.socket ? ` at ${error.socket}` : "";
+  throw new Error(`map-pane: could not check for a running bridge${at}: ${error.cause?.message ?? error.message}`);
+});
 
 /**
  * Start a bridge and wait for its `bridge: <url>` line, then for its `SOCKET <path>` line (the CLI's door; null if
@@ -83,7 +89,7 @@ async function startBridge({ detached }) {
 }
 
 /** Ask a bridge to stop itself over its own socket or pipe; true when it answered. */
-const stopBridge = (socket) => request(socket, "/shutdown", {}).then(() => true, () => false);
+const stopBridge = (socket) => request(socket, "/shutdown", {}, AbortSignal.timeout(DISCOVERY_TIMEOUT_MS)).then(() => true, () => false);
 
 async function browser() {
   const info = await locked(async () => {

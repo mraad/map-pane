@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -100,6 +101,40 @@ test("parallel --browser calls start one bridge, and --close leaves none", { tim
   await closing;
   assert.ok(waited, "the bridge ran until the lock was free");
   await assert.rejects(infoOf(urls[0]));
+});
+
+test("a silent bridge makes discovery fail promptly without starting a second bridge", { timeout: 15000 }, async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
+  const socket = IS_WINDOWS ? windowsPipe(process.pid, "silent") : join(tmp, "silent.sock");
+  const server = net.createServer((connection) => connection.resume()).listen(socket);
+  t.after(() => {
+    server.close();
+    rmSync(tmp, { recursive: true, force: true });
+  });
+  await once(server, "listening");
+  const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: socket, MAP_PANE_OPEN: "0" };
+  await assert.rejects(run(process.execPath, [LAUNCH, "--browser"], { env, timeout: 10000 }), {
+    code: 1,
+    stderr: new RegExp(`could not check for a running bridge at ${socket.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}:.*timeout`, "i"),
+  });
+  assert.ok(!readdirSync(tmp).some((name) => name.startsWith("map-pane-bridge-")));
+  assert.ok(!existsSync(join(tmp, `map-pane-browser-${ownerId()}`)));
+});
+
+test("a bridge that drops the connection counts as gone, and --browser starts its own", { timeout: 30000 }, async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
+  const socket = IS_WINDOWS ? windowsPipe(process.pid, "reset") : join(tmp, "reset.sock");
+  const server = net.createServer((connection) => connection.once("data", () => connection.destroy())).listen(socket);
+  const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: socket, MAP_PANE_OPEN: "0" };
+  t.after(async () => {
+    await run(process.execPath, [LAUNCH, "--close"], { env }).catch(() => {});
+    server.close();
+    rmSync(tmp, { recursive: true, force: true });
+  });
+  await once(server, "listening");
+  const { stdout, stderr } = await run(process.execPath, [LAUNCH, "--browser"], { env });
+  assert.equal(stderr, "");
+  assert.match(JSON.parse(stdout).url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
 });
 
 test("parallel panes and --browser calls share one bridge", { timeout: 60000 }, async (t) => {
