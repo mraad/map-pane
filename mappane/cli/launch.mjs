@@ -43,10 +43,10 @@ async function locked(fn) {
 
 /** {url, pid, socket} of the running bridge (the one the CLI targets), or undefined. */
 const runningBridge = () => connect().info(AbortSignal.timeout(DISCOVERY_TIMEOUT_MS)).catch((error) => {
-  // A bridge that is exiting can accept the connection and drop it unanswered: it is gone.
-  if (error.noMap || ["ECONNRESET", "EPIPE"].includes(error.code)) return undefined;
+  if (error.noMap) return undefined;
   const at = error.socket ? ` at ${error.socket}` : "";
-  throw new Error(`map-pane: could not check for a running bridge${at}: ${error.cause?.message ?? error.message}`);
+  const hint = error.socket ? "; resume or stop the bridge whose pid the socket names, or delete the socket" : "";
+  throw new Error(`map-pane: could not check for a running bridge${at}: ${error.cause?.message ?? error.message}${hint}`);
 });
 
 /**

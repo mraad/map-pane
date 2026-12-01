@@ -237,7 +237,8 @@ mappane/bin/map-pane           # run in the current terminal</code></pre>
 <ul>
   <li>The launcher first looks for a running bridge of your user. If one answers, the pane shows that map.</li>
   <li>If the launcher finds no running bridge, it starts one on a free port.</li>
-  <li>If discovery fails or takes more than five seconds, the launcher reports an error and exits.</li>
+  <li>The launcher skips a socket that is gone or that drops the connection.</li>
+  <li>If discovery fails in another way or takes more than five seconds, the launcher reports an error, names the socket, and exits.</li>
   <li>With <code>--browser</code>, a bridge that the launcher starts runs in the background. It continues after the launcher stops.</li>
 </ul>
 <h3>Set the start view</h3>

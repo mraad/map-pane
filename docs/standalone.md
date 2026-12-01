@@ -50,7 +50,7 @@ mappane/bin/map-pane --browser # open the map in the default browser
 
 `mappane/bin/map-pane` first looks for a running map bridge of your user, for example the bridge of another pane or of `--browser`.
 If one answers, the pane shows that map. If the launcher finds no running bridge, it starts one on a free port.
-If discovery fails or takes more than five seconds, the launcher reports an error and exits.
+The launcher skips a socket that is gone or that drops the connection. If discovery fails in another way or takes more than five seconds, the launcher reports an error, names the socket, and exits.
 
 With `--browser`, the launcher opens the map page in the default browser and prints `{"url": ...}`.
 If discovery finds no running bridge, the launcher starts one in the background. That bridge continues after the launcher stops.

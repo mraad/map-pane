@@ -45,7 +45,7 @@ const msFromEnv = (name, fallback) => (Number(process.env[name]) > 0 ? Number(pr
 // MAP_PANE_JS_TIMEOUT_MS is for the tests only (a frozen page in 0.2 s, not 65 s): a value under 60 s breaks that rule.
 const TIMEOUT_MS = { add_layer: 60000, graphics: 60000, save_webmap: 60000, zoom: 30000, screenshot: 30000, run_js: msFromEnv('MAP_PANE_JS_TIMEOUT_MS', 65000) }
 const DEFAULT_TIMEOUT_MS = msFromEnv('MAP_PANE_TIMEOUT_MS', 15000)
-// Ops excluded from the command log. The bridge replays login separately from memory.
+// Ops that do not change what the map holds: never logged, never replayed. login is replayed from memory instead.
 const UNLOGGED_OPS = new Set(['go_to', 'screenshot', 'extent', 'zoom', 'login', 'save_webmap', 'get_basemap', 'list_basemaps'])
 
 // Inline GeoJSON and screenshots are written here; the folder goes when the bridge stops.

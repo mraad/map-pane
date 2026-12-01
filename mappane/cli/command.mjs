@@ -222,7 +222,9 @@ export function connect({ socket } = {}) {
       try {
         return await request(target.path, path, body, signal);
       } catch (error) {
-        if (!["ENOENT", "ECONNREFUSED"].includes(error.code)) throw Object.assign(error, { socket: target.path });
+        // An exiting bridge can drop a connection unanswered: only a read is safe to try on the next map.
+        const gone = body === undefined ? ["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE"] : ["ENOENT", "ECONNREFUSED"];
+        if (!gone.includes(error.code)) throw Object.assign(error, { socket: target.path });
         if (pinned) throw Object.assign(error, { noMap: true });
         // A killed Windows bridge leaves its registry file behind: drop it once its pipe is gone.
         if (target.registry) rmSync(target.registry, { force: true });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -135,6 +136,24 @@ test("a bridge that drops the connection counts as gone, and --browser starts it
   const { stdout, stderr } = await run(process.execPath, [LAUNCH, "--browser"], { env });
   assert.equal(stderr, "");
   assert.match(JSON.parse(stdout).url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+});
+
+test("--info skips a newer socket that drops the connection and finds the older bridge", { skip: IS_WINDOWS && "Unix sockets", timeout: 15000 }, async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
+  const dir = join(tmp, `map-pane-${ownerId()}`);
+  mkdirSync(dir, { mode: 0o700 });
+  const older = http.createServer((req, res) => res.end(JSON.stringify({ url: "older", pid: 1 }))).listen(join(dir, "command-1.sock"));
+  await once(older, "listening");
+  await sleep(50); // newest first goes by mtime
+  const newer = net.createServer((connection) => connection.once("data", () => connection.destroy())).listen(join(dir, "command-2.sock"));
+  await once(newer, "listening");
+  t.after(() => {
+    older.close();
+    newer.close();
+    rmSync(tmp, { recursive: true, force: true });
+  });
+  const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: "" };
+  assert.equal(JSON.parse((await run(process.execPath, [COMMAND, "--info"], { env })).stdout).url, "older");
 });
 
 test("parallel panes and --browser calls share one bridge", { timeout: 60000 }, async (t) => {
