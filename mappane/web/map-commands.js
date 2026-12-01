@@ -3,11 +3,12 @@ import { toGraphics } from "./geojson.js";
 
 
 // The page owns the token: it registers it with the SDK and refreshes it before it expires.
-// The refresh token stays in page memory only; a pane restart needs a new login.
+// The bridge replays the last successful login's original args when a page opens; it never sees renewed tokens,
+// so a replayed token without a refresh token may already have expired.
 let refreshTimer;
 let activeLogin;
 let signedInPortal;
-async function login(IdentityManager, { portalUrl, clientId, token, expires, userId, refreshToken }) {
+export async function login(IdentityManager, { portalUrl, clientId, token, expires, userId, refreshToken }) {
   if (![portalUrl, clientId, token, userId].every((v) => typeof v === "string" && v) || !Number.isFinite(expires)) {
     throw new Error("login needs portalUrl, clientId, token, expires and userId");
   }
@@ -116,7 +117,7 @@ const isBridgeFile = url => url && new URL(url, location.href).href.startsWith(`
 const list = urls => urls?.toArray?.() ?? urls ?? [];
 const isBridgeLayer = layer => [layer.url, ...list(layer.data?.urls), ...list(layer.urls)].some(isBridgeFile);
 
-async function saveWebMap(view, { title }) {
+export async function saveWebMap(view, { title }) {
   if (typeof title !== "string" || !title.trim()) throw new Error("save-webmap needs a title");
   if (!signedInPortal) throw new Error("save-webmap needs a sign-in. Run bin/map-command login first");
   const layers = view.map.layers.toArray();
@@ -161,58 +162,44 @@ export async function portalBasemaps() {
 export const portalUrl = () => signedInPortal;
 export const portalItem = id => ({ id, ...(signedInPortal && { portal: { url: signedInPortal } }) });
 
-// The ops that app.js delegates here: go_to location, extent, login, save-webmap, graphics.
-// The bridge times commands out, so these take no AbortSignal.
-export async function runMapCommand(view, input) {
-  if (!input || typeof input !== "object") throw new Error("Expected a map command");
-  const { command } = input;
-  if (command === "extent") return view.extent.toJSON();
-  if (command === "go_to") {
-    // app.js moves to coordinates itself; only geocoding comes here.
-    if (input.mode !== "location") throw new Error("go_to here takes a location");
-    validateGoTo(input);
-    const locator = await $arcgis.import("@arcgis/core/rest/locator.js");
-    const [match] = await locator.addressToLocations("https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer", {
-      address: { SingleLine: input.location.trim() }, maxLocations: 1, outSpatialReference: { wkid: 4326 },
-    });
-    if (!match?.location) throw new Error(`No location found for: ${input.location}`);
-    await view.goTo(match.extent ?? { target: match.location, zoom: 16 });
-    return { address: match.address, score: match.score, extent: view.extent.toJSON() };
+export async function goToLocation(view, location) {
+  validateGoTo({ mode: "location", location });
+  const locator = await $arcgis.import("@arcgis/core/rest/locator.js");
+  const [match] = await locator.addressToLocations("https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer", {
+    address: { SingleLine: location.trim() }, maxLocations: 1, outSpatialReference: { wkid: 4326 },
+  });
+  if (!match?.location) throw new Error(`No location found for: ${location}`);
+  await view.goTo(match.extent ?? { target: match.location, zoom: 16 });
+  return { address: match.address, score: match.score, extent: view.extent.toJSON() };
+}
+
+export async function addGraphics(view, input, layerId) {
+  const [GraphicsLayer, FeatureLayer] = await Promise.all([
+    $arcgis.import("@arcgis/core/layers/GraphicsLayer.js"), $arcgis.import("@arcgis/core/layers/FeatureLayer.js"),
+  ]);
+  // Validate every table before changing the map.
+  const items = input.layers ?? [{ data: input.data, title: input.title ?? "GeoJSON graphics", renderer: input.renderer, labels: input.labels }];
+  const makeLayer = (item) => {
+    const graphics = toGraphics(item.data, item.spatialReference);
+    const type = graphics[0]?.geometry.type;
+    if (type && graphics.every((g) => g.geometry.type === type)) return featureLayer(FeatureLayer, item, graphics);
+    if (item.renderer) throw new Error("A renderer needs features of one geometry type");
+    if (item.labels) throw new Error("Labels need features of one geometry type");
+    // A FeatureLayer holds one geometry type; mixed input stays graphics (no legend entry).
+    return new GraphicsLayer({ title: item.title, graphics });
+  };
+  const layers = [];
+  try {
+    for (const item of items) layers.push(makeLayer(item));
+    // The bridge names layers, so every page that replays the log has the same ids.
+    if (layerId) layers.forEach((layer, i) => { layer.id = layers.length > 1 ? `${layerId}-${i + 1}` : layerId; });
+    await Promise.all(layers.map((layer) => layer.load()));
+  } catch (error) {
+    for (const layer of layers) layer.destroy();
+    throw error;
   }
-  if (command === "login") {
-    const IdentityManager = await $arcgis.import("@arcgis/core/identity/IdentityManager.js");
-    return login(IdentityManager, input);
-  }
-  if (command === "save-webmap") return saveWebMap(view, input);
-  if (command === "graphics") {
-    const [GraphicsLayer, FeatureLayer] = await Promise.all([
-      $arcgis.import("@arcgis/core/layers/GraphicsLayer.js"), $arcgis.import("@arcgis/core/layers/FeatureLayer.js"),
-    ]);
-    // Validate every table before changing the map.
-    const items = input.layers ?? [{ data: input.data, title: input.title ?? "GeoJSON graphics", renderer: input.renderer, labels: input.labels }];
-    const makeLayer = (item) => {
-      const graphics = toGraphics(item.data, item.spatialReference);
-      const type = graphics[0]?.geometry.type;
-      if (type && graphics.every((g) => g.geometry.type === type)) return featureLayer(FeatureLayer, item, graphics);
-      if (item.renderer) throw new Error("A renderer needs features of one geometry type");
-      if (item.labels) throw new Error("Labels need features of one geometry type");
-      // A FeatureLayer holds one geometry type; mixed input stays graphics (no legend entry).
-      return new GraphicsLayer({ title: item.title, graphics });
-    };
-    const layers = [];
-    try {
-      for (const item of items) layers.push(makeLayer(item));
-      // The bridge names layers, so every page that replays the log has the same ids.
-      if (input.layerId) layers.forEach((layer, i) => { layer.id = layers.length > 1 ? `${input.layerId}-${i + 1}` : input.layerId; });
-      await Promise.all(layers.map((layer) => layer.load()));
-    } catch (error) {
-      for (const layer of layers) layer.destroy();
-      throw error;
-    }
-    view.map.addMany(layers);
-    return { layers: layers.map((layer) => ({
-      id: layer.id, title: layer.title, type: layer.type, graphics: (layer.source ?? layer.graphics).length,
-    })) };
-  }
-  throw new Error(`Unknown command: ${command}`);
+  view.map.addMany(layers);
+  return { layers: layers.map((layer) => ({
+    id: layer.id, title: layer.title, type: layer.type, graphics: (layer.source ?? layer.graphics).length,
+  })) };
 }

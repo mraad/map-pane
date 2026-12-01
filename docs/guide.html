@@ -93,7 +93,7 @@ html { scroll-behavior: smooth; }
 
 <main>
 <header class="doc">
-  <div class="docid"><span>map-pane</span><span>Version 0.6.3</span><span>ArcGIS Maps SDK for JavaScript 5.2.2</span><span>Written in ASD-STE100 style</span></div>
+  <div class="docid"><span>map-pane</span><span>Version 0.6.4</span><span>ArcGIS Maps SDK for JavaScript 5.2.2</span><span>Written in ASD-STE100 style</span></div>
   <h1>map-pane <span>Manual</span></h1>
   <p class="lede">map-pane is a live web map. An agent controls the map from the terminal. You can control it from the terminal too. This manual tells you how to install, start, use and stop the map.</p>
 </header>
@@ -236,7 +236,9 @@ mappane/bin/map-pane           # run in the current terminal</code></pre>
 <h3>How the launcher finds a bridge</h3>
 <ul>
   <li>The launcher first looks for a running bridge of your user. If one answers, the pane shows that map.</li>
-  <li>If no bridge answers, the launcher starts a bridge on a free port.</li>
+  <li>If the launcher finds no running bridge, it starts one on a free port.</li>
+  <li>The launcher skips a socket that is gone or that drops the connection.</li>
+  <li>If discovery fails in another way or takes more than five seconds, the launcher reports an error, names the socket, and exits.</li>
   <li>With <code>--browser</code>, a bridge that the launcher starts runs in the background. It continues after the launcher stops.</li>
 </ul>
 <h3>Set the start view</h3>
@@ -632,7 +634,7 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
 
 <!-- 15 -->
 <h2 id="bridge"><span class="n">15</span>The bridge</h2>
-<p>The bridge is one Node.js process. The launcher starts it on a free port (port 0) when no bridge answers. The bridge listens on TCP <code>127.0.0.1:&lt;port&gt;</code> and on a Unix socket, <code>&lt;tmpdir&gt;/map-pane-&lt;uid&gt;/command-&lt;pid&gt;.sock</code>, mode 0600. The folder must be owner-only (mode 0700).</p>
+<p>The bridge is one Node.js process. The launcher starts it on a free port (port 0) when discovery finds no running bridge. The bridge listens on TCP <code>127.0.0.1:&lt;port&gt;</code> and on a Unix socket, <code>&lt;tmpdir&gt;/map-pane-&lt;uid&gt;/command-&lt;pid&gt;.sock</code>, mode 0600. The folder must be owner-only (mode 0700).</p>
 <h3>Endpoints</h3>
 <div class="table"><table>
   <thead><tr><th>Endpoint</th><th>Caller</th><th>Purpose</th></tr></thead>
@@ -772,7 +774,7 @@ claude plugin validate .                   # Claude marketplace and skill-only p
   <li>The Claude Code plugin, the Codex plugin and the Pi package have one version. Change the three versions together.</li>
 </ul>
 
-<footer>map-pane 0.6.3 · MIT license · github.com/mraad/map-pane · ArcGIS is a trademark of Esri. This project is not affiliated with Esri.</footer>
+<footer>map-pane 0.6.4 · MIT license · github.com/mraad/map-pane · ArcGIS is a trademark of Esri. This project is not affiliated with Esri.</footer>
 </main>
 </body>
 </html>

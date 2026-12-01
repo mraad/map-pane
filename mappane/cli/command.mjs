@@ -55,14 +55,14 @@ async function findSockets() {
 }
 
 // One request to the bridge over its socket. POST /cmd answers {ok, result, error, state}.
-export function request(socketPath, path, body) {
+export function request(socketPath, path, body, signal) {
   return new Promise((ok, fail) => {
-    const req = http.request({ socketPath, path, method: body === undefined ? "GET" : "POST", headers: { "content-type": "application/json" } }, (res) => {
+    const req = http.request({ socketPath, path, signal, method: body === undefined ? "GET" : "POST", headers: { "content-type": "application/json" } }, (res) => {
       readText(res).then((text) => {
         const reply = JSON.parse(text);
         if (res.statusCode !== 200 || reply.ok === false) throw Object.assign(new Error(reply.error ?? `HTTP ${res.statusCode}`), reply.noPage ? { noMap: true } : {});
         ok(reply);
-      }).catch(fail);
+      }).catch((error) => fail(signal?.aborted ? signal.reason : error)); // a timeout in the body reads as one
     });
     req.setTimeout(125_000, () => req.destroy(new Error("Map command timed out")));
     req.on("error", fail);
@@ -216,16 +216,18 @@ export async function arcctlSession({ portalUrl } = {}) {
 /** A client of one map: the socket given, else MAP_PANE_SOCKET, else the newest running map (stale sockets skipped). */
 export function connect({ socket } = {}) {
   const pinned = socket || process.env.MAP_PANE_SOCKET;
-  const send = async (path, body) => {
+  const send = async (path, body, signal) => {
     // Listed on every call: a map that restarted has a new socket.
     for (const target of pinned ? [{ path: pinned }] : await findSockets()) {
       try {
-        return await request(target.path, path, body);
+        return await request(target.path, path, body, signal);
       } catch (error) {
-        if (!["ENOENT", "ECONNREFUSED"].includes(error.code)) throw error;
+        // An exiting bridge can drop a connection unanswered: only a read is safe to try on the next map.
+        const gone = body === undefined ? ["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE"] : ["ENOENT", "ECONNREFUSED"];
+        if (!gone.includes(error.code)) throw Object.assign(error, { socket: target.path });
         if (pinned) throw Object.assign(error, { noMap: true });
         // A killed Windows bridge leaves its registry file behind: drop it once its pipe is gone.
-        if (target.registry) rmSync(target.registry, { force: true });
+        if (target.registry && ["ENOENT", "ECONNREFUSED"].includes(error.code)) rmSync(target.registry, { force: true });
       }
     }
     throw Object.assign(new Error("No running map found. Start bin/map-pane --split (or --browser) first."), { noMap: true });
@@ -233,7 +235,7 @@ export function connect({ socket } = {}) {
   return {
     /** One bridge op, {op, args} as toOp builds it; resolves its result. */
     command: async (op) => (await send("/cmd", op)).result,
-    info: () => send("/api/info"),
+    info: (signal) => send("/api/info", undefined, signal),
     clear: async () => (await send("/clear", {})).state,
   };
 }

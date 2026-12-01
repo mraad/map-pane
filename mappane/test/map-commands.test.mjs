@@ -1,16 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { portalBasemaps, portalItem, runMapCommand } from "../web/map-commands.js";
+import { addGraphics, goToLocation, login, portalBasemaps, portalItem, saveWebMap } from "../web/map-commands.js";
 
 test("portal basemaps need a sign-in", async () => {
   assert.deepEqual(portalItem("item"), { id: "item" });
   assert.equal(await portalBasemaps(), undefined);
 });
 
-test("go_to takes only a location here and validates it", async () => {
+test("go_to rejects a blank location before navigating", async () => {
   const view = { goTo: async () => assert.fail("must not move"), extent: { toJSON: () => ({}) } };
-  await assert.rejects(runMapCommand(view, { command: "go_to", mode: "coordinate", latitude: 30, longitude: -97 }), /takes a location/);
-  await assert.rejects(runMapCommand(view, { command: "go_to", mode: "location", location: " " }), /go_to/);
+  await assert.rejects(goToLocation(view, " "), /go_to/);
 });
 
 test("go_to geocodes the best location, fits its extent, and reports no matches or service failures", async (t) => {
@@ -32,12 +31,12 @@ test("go_to geocodes the best location, fits its extent, and reports no matches 
     assert.deepEqual(target, extent);
     navigated++;
   } };
-  const input = { command: "go_to", mode: "location", location: " Austin " };
-  assert.deepEqual(await runMapCommand(view, input), { address: "Austin, Texas", score: 100, extent });
+  const location = " Austin ";
+  assert.deepEqual(await goToLocation(view, location), { address: "Austin, Texas", score: 100, extent });
   candidates = [];
-  await assert.rejects(runMapCommand(view, input), /No location found/);
+  await assert.rejects(goToLocation(view, location), /No location found/);
   candidates = new Error("Geocoder unavailable");
-  await assert.rejects(runMapCommand(view, input), /Geocoder unavailable/);
+  await assert.rejects(goToLocation(view, location), /Geocoder unavailable/);
   assert.equal(navigated, 1);
 });
 
@@ -53,8 +52,8 @@ test("graphics preserve properties while assigning unique safe field names", asy
   let layers;
   const properties = { "a-b": 1, "a b": 2, __oid: 3, "1st": 4, "": 5, absent: null };
   const original = structuredClone(properties);
-  await runMapCommand({ map: { addMany: (value) => { layers = value; } } }, {
-    command: "graphics", data: { type: "Feature", properties, geometry: { type: "Point", coordinates: [1, 2] } },
+  await addGraphics({ map: { addMany: (value) => { layers = value; } } }, {
+    data: { type: "Feature", properties, geometry: { type: "Point", coordinates: [1, 2] } },
   });
   assert.deepEqual(layers[0].fields.map(({ name }) => name), ["__oid", "a_b", "a_b_", "__oid_", "_1st", "field"]);
   assert.deepEqual(layers[0].source[0].attributes, { __oid: 1, a_b: 1, a_b_: 2, __oid_: 3, _1st: 4, field: 5 });
@@ -73,7 +72,7 @@ test("a malformed later table releases previously constructed layers", async (t)
     { data: { type: "FeatureCollection", features: [] } },
     { data: { type: "Point", coordinates: [] } },
   ];
-  await assert.rejects(runMapCommand({}, { command: "graphics", layers }), /Coordinates/);
+  await assert.rejects(addGraphics({}, { layers }), /Coordinates/);
   assert.equal(destroyed, 1);
 });
 
@@ -93,7 +92,6 @@ test("save-webmap needs a sign-in, saves a basemap-only WebMap, then writes ever
   const view = { map: { layers: { toArray: () => layers }, basemap: json("basemap") }, viewpoint: json("viewpoint"), spatialReference: json("sr") };
   let created, updated;
   globalThis.$arcgis = { import: async (name) => {
-    if (name.endsWith("IdentityManager.js")) return { registerToken: () => {} };
     if (name.endsWith("Portal.js")) return class { constructor({ url }) { this.url = url; } async load() {} };
     return class WebMap {
       constructor(props) { created = props; }
@@ -104,21 +102,21 @@ test("save-webmap needs a sign-in, saves a basemap-only WebMap, then writes ever
       }
     };
   } };
-  const input = { command: "save-webmap", title: "Wells" };
-  await assert.rejects(runMapCommand(view, input), /needs a sign-in/);
-  await runMapCommand(view, { command: "login", portalUrl: "https://portal.example.com/", clientId: "c", token: "t", expires: Date.now() + 3_600_000, userId: "me" });
+  const input = { title: "Wells" };
+  await assert.rejects(saveWebMap(view, input), /needs a sign-in/);
+  await login({ registerToken() {} }, { portalUrl: "https://portal.example.com/", clientId: "c", token: "t", expires: Date.now() + 3_600_000, userId: "me" });
   layers = [{ title: "Mixed", type: "graphics" }];
-  await assert.rejects(runMapCommand(view, input), /Mixed has mixed geometry/);
+  await assert.rejects(saveWebMap(view, input), /Mixed has mixed geometry/);
   assert.deepEqual(portalItem("item"), { id: "item", portal: { url: "https://portal.example.com" } });
   // A Parquet layer's files are in data.urls, a Collection.
   layers = [{ title: "Stations", type: "parquet", data: { urls: { toArray: () => ["https://example.com/a.parquet", "/files/key/b.parquet"] } } }];
-  await assert.rejects(runMapCommand(view, input), /local bridge: Stations/);
+  await assert.rejects(saveWebMap(view, input), /local bridge: Stations/);
   assert.equal(created, undefined);
   layers = [{ title: "Sites", type: "csv", url: "/files/key/sites.csv" }];
-  await assert.rejects(runMapCommand(view, input), /local bridge: Sites/);
+  await assert.rejects(saveWebMap(view, input), /local bridge: Sites/);
   assert.equal(created, undefined);
   layers = [local, service];
-  assert.deepEqual(await runMapCommand(view, input), {
+  assert.deepEqual(await saveWebMap(view, input), {
     id: "item1", title: "Wells", owner: "me", access: "private", layers: 2, url: "https://portal.example.com/home/item.html?id=item1",
   });
   assert.deepEqual(Object.keys(created), ["basemap"]);
@@ -132,10 +130,10 @@ test("save-webmap needs a sign-in, saves a basemap-only WebMap, then writes ever
 });
 
 test("a login that arrives expired renews the token before it answers; a renewal with no lifetime is refused", async (t) => {
-  const previous = { arcgis: globalThis.$arcgis, fetch: globalThis.fetch, error: console.error };
-  t.after(() => { globalThis.$arcgis = previous.arcgis; globalThis.fetch = previous.fetch; console.error = previous.error; });
+  const previous = { fetch: globalThis.fetch, error: console.error };
+  t.after(() => { globalThis.fetch = previous.fetch; console.error = previous.error; });
   const registered = [];
-  globalThis.$arcgis = { import: async () => ({ registerToken: ({ token }) => registered.push(token) }) };
+  const identity = { registerToken: ({ token }) => registered.push(token) };
   let answer = { access_token: "new", expires_in: 3600 };
   let calls = 0;
   globalThis.fetch = async (url, { body }) => {
@@ -144,18 +142,18 @@ test("a login that arrives expired renews the token before it answers; a renewal
     assert.equal(body.get("refresh_token"), "r");
     return { status: 200, json: async () => answer };
   };
-  const login = { command: "login", portalUrl: "https://portal.example.com", clientId: "c", token: "old", userId: "u", refreshToken: "r", expires: Date.now() - 1000 };
-  const result = await runMapCommand({}, login);
+  const credentials = { portalUrl: "https://portal.example.com", clientId: "c", token: "old", userId: "u", refreshToken: "r", expires: Date.now() - 1000 };
+  const result = await login(identity, credentials);
   assert.ok(Date.parse(result.expires) > Date.now());
   assert.deepEqual(registered, ["new"]);
   // No expires_in: the old code set a NaN timer, which fires at once and repeats.
   answer = { access_token: "newer" };
-  await assert.rejects(runMapCommand({}, login), /Token refresh failed/);
-  await assert.rejects(runMapCommand({}, { ...login, refreshToken: undefined }), /Token expired/);
+  await assert.rejects(login(identity, credentials), /Token refresh failed/);
+  await assert.rejects(login(identity, { ...credentials, refreshToken: undefined }), /Token expired/);
   assert.deepEqual(registered, ["new"]);
   assert.equal(calls, 2, "one renewal for each login, no retry loop");
   // Leaves no timer behind for the tests that follow.
-  await runMapCommand({}, { ...login, refreshToken: undefined, expires: Date.now() + 3_600_000 });
+  await login(identity, { ...credentials, refreshToken: undefined, expires: Date.now() + 3_600_000 });
 });
 
 // Runs after the save-webmap test signed in: the sign-in is module state.
@@ -164,7 +162,6 @@ test("after a sign-in, portal basemaps list the portal's gallery by item id", as
   t.after(() => { globalThis.$arcgis = previous; });
   let portalUrl;
   globalThis.$arcgis = { import: async (name) => {
-    if (name.endsWith("IdentityManager.js")) return { registerToken: () => {} };
     assert.ok(name.endsWith("Portal.js"));
     return class {
       constructor({ url }) { portalUrl = url; }
@@ -172,18 +169,18 @@ test("after a sign-in, portal basemaps list the portal's gallery by item id", as
       async fetchBasemaps() { return [{ title: "Topographic", portalItem: { id: "a".repeat(32) } }]; }
     };
   } };
-  await runMapCommand({}, { command: "login", portalUrl: "https://portal.example.com/portal/", clientId: "c", token: "t", expires: Date.now() + 3_600_000, userId: "u" });
+  await login({ registerToken() {} }, { portalUrl: "https://portal.example.com/portal/", clientId: "c", token: "t", expires: Date.now() + 3_600_000, userId: "u" });
   assert.deepEqual(await portalBasemaps(), [{ id: "a".repeat(32), title: "Topographic" }]);
   assert.equal(portalUrl, "https://portal.example.com/portal");
 });
 
 test("a scheduled token refresh that fails is tried again until it succeeds", async (t) => {
-  const previous = { arcgis: globalThis.$arcgis, fetch: globalThis.fetch, error: console.error };
-  t.after(() => { globalThis.$arcgis = previous.arcgis; globalThis.fetch = previous.fetch; console.error = previous.error; });
+  const previous = { fetch: globalThis.fetch, error: console.error };
+  t.after(() => { globalThis.fetch = previous.fetch; console.error = previous.error; });
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() }); // Date too: the 2-minute boundary stays exact
   console.error = () => {};
   const registered = [];
-  globalThis.$arcgis = { import: async () => ({ registerToken: ({ token }) => registered.push(token) }) };
+  const identity = { registerToken: ({ token }) => registered.push(token) };
   let calls = 0;
   globalThis.fetch = async () => {
     if (++calls === 1) throw new Error("network down");
@@ -191,7 +188,7 @@ test("a scheduled token refresh that fails is tried again until it succeeds", as
   };
   const flush = () => new Promise((done) => setImmediate(done));
   // Expires in 2 minutes: the refresh is scheduled at the 10 s floor.
-  await runMapCommand({}, { command: "login", portalUrl: "https://portal.example.com", clientId: "c", token: "t", userId: "u", refreshToken: "r", expires: Date.now() + 120_000 });
+  await login(identity, { portalUrl: "https://portal.example.com", clientId: "c", token: "t", userId: "u", refreshToken: "r", expires: Date.now() + 120_000 });
   assert.deepEqual(registered, ["t"]);
   t.mock.timers.tick(10_000);
   await flush();
@@ -202,5 +199,5 @@ test("a scheduled token refresh that fails is tried again until it succeeds", as
   assert.equal(calls, 2, "the failed refresh was tried again");
   assert.deepEqual(registered, ["t", "renewed"]);
   // Leaves no timer behind for the tests that follow.
-  await runMapCommand({}, { command: "login", portalUrl: "https://portal.example.com", clientId: "c", token: "t", userId: "u", expires: Date.now() + 3_600_000 });
+  await login(identity, { portalUrl: "https://portal.example.com", clientId: "c", token: "t", userId: "u", expires: Date.now() + 3_600_000 });
 });

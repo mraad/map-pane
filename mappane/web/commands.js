@@ -17,11 +17,20 @@ graphics <GeoJSON> [--title <name>] [--renderer <JSON>] [--labels <JSON>]
 save-webmap <title>
 js <code> [--timeout <ms>] [--read-only]`;
 
-// All 2D basemap ids the SDK accepts. Legacy ids need no sign-in; keyless ids are Esri raster tiles (app.js KEYLESS).
+// Basemaps that need no API key: Esri raster tile service paths, [base, labels].
+export const KEYLESS = Object.freeze({
+  "dark-gray": ["Canvas/World_Dark_Gray_Base", "Canvas/World_Dark_Gray_Reference"],
+  "light-gray": ["Canvas/World_Light_Gray_Base", "Canvas/World_Light_Gray_Reference"],
+  imagery: ["World_Imagery", "Reference/World_Boundaries_and_Places"],
+  topo: ["World_Topo_Map"],
+  streets: ["World_Street_Map"],
+});
+
+// All 2D basemap ids the SDK accepts. Legacy ids need no sign-in.
 // Style ids come from https://basemapstyles-api.arcgis.com/arcgis/rest/services/styles/v2/styles/self
 // and need a token (bin/map-command login) or an API key.
 export const BASEMAPS = Object.freeze({
-  keyless: Object.freeze(["dark-gray", "light-gray", "imagery", "topo", "streets"]),
+  keyless: Object.freeze(Object.keys(KEYLESS)),
   legacy: Object.freeze(["satellite", "hybrid", "oceans", "osm", "terrain", "dark-gray", "dark-gray-vector", "gray",
     "gray-vector", "streets", "streets-vector", "streets-night-vector", "streets-navigation-vector", "topo", "topo-vector",
     "streets-relief-vector"]),
