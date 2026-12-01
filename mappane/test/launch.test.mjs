@@ -104,6 +104,9 @@ test("parallel --browser calls start one bridge, and --close leaves none", { tim
   await assert.rejects(infoOf(urls[0]));
 });
 
+// A live socket that drops each connection unanswered, as an exiting bridge does.
+const droppingServer = () => net.createServer((connection) => connection.once("data", () => connection.destroy()));
+
 test("a silent bridge makes discovery fail promptly without starting a second bridge", { timeout: 15000 }, async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
   const socket = IS_WINDOWS ? windowsPipe(process.pid, "silent") : join(tmp, "silent.sock");
@@ -116,7 +119,7 @@ test("a silent bridge makes discovery fail promptly without starting a second br
   const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: socket, MAP_PANE_OPEN: "0" };
   await assert.rejects(run(process.execPath, [LAUNCH, "--browser"], { env, timeout: 10000 }), {
     code: 1,
-    stderr: new RegExp(`could not check for a running bridge at ${socket.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}:.*timeout`, "i"),
+    stderr: new RegExp(`could not check for a running bridge at ${RegExp.escape(socket)}:.*timeout`, "i"),
   });
   assert.ok(!readdirSync(tmp).some((name) => name.startsWith("map-pane-bridge-")));
   assert.ok(!existsSync(join(tmp, `map-pane-browser-${ownerId()}`)));
@@ -125,7 +128,7 @@ test("a silent bridge makes discovery fail promptly without starting a second br
 test("a bridge that drops the connection counts as gone, and --browser starts its own", { timeout: 30000 }, async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
   const socket = IS_WINDOWS ? windowsPipe(process.pid, "reset") : join(tmp, "reset.sock");
-  const server = net.createServer((connection) => connection.once("data", () => connection.destroy())).listen(socket);
+  const server = droppingServer().listen(socket);
   const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: socket, MAP_PANE_OPEN: "0" };
   t.after(async () => {
     await run(process.execPath, [LAUNCH, "--close"], { env }).catch(() => {});
@@ -145,7 +148,7 @@ test("--info skips a newer socket that drops the connection and finds the older 
   const older = http.createServer((req, res) => res.end(JSON.stringify({ url: "older", pid: 1 }))).listen(join(dir, "command-1.sock"));
   await once(older, "listening");
   await sleep(50); // newest first goes by mtime
-  const newer = net.createServer((connection) => connection.once("data", () => connection.destroy())).listen(join(dir, "command-2.sock"));
+  const newer = droppingServer().listen(join(dir, "command-2.sock"));
   await once(newer, "listening");
   t.after(() => {
     older.close();

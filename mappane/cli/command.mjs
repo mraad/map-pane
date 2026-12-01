@@ -62,10 +62,12 @@ export function request(socketPath, path, body, signal) {
         const reply = JSON.parse(text);
         if (res.statusCode !== 200 || reply.ok === false) throw Object.assign(new Error(reply.error ?? `HTTP ${res.statusCode}`), reply.noPage ? { noMap: true } : {});
         ok(reply);
-      }).catch((error) => fail(signal?.aborted ? signal.reason : error)); // a timeout in the body reads as one
+      }).catch(reject);
     });
+    // A timeout reads as the signal's reason, whether it hits the connection or the body.
+    const reject = (error) => fail(signal?.aborted ? signal.reason : error);
     req.setTimeout(125_000, () => req.destroy(new Error("Map command timed out")));
-    req.on("error", fail);
+    req.on("error", reject);
     req.end(body === undefined ? undefined : JSON.stringify(body));
   });
 }
@@ -222,12 +224,13 @@ export function connect({ socket } = {}) {
       try {
         return await request(target.path, path, body, signal);
       } catch (error) {
+        const unreachable = ["ENOENT", "ECONNREFUSED"].includes(error.code);
         // An exiting bridge can drop a connection unanswered: only a read is safe to try on the next map.
-        const gone = body === undefined ? ["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE"] : ["ENOENT", "ECONNREFUSED"];
-        if (!gone.includes(error.code)) throw Object.assign(error, { socket: target.path });
+        const dropped = body === undefined && ["ECONNRESET", "EPIPE"].includes(error.code);
+        if (!unreachable && !dropped) throw Object.assign(error, { socket: target.path });
         if (pinned) throw Object.assign(error, { noMap: true });
         // A killed Windows bridge leaves its registry file behind: drop it once its pipe is gone.
-        if (target.registry && ["ENOENT", "ECONNREFUSED"].includes(error.code)) rmSync(target.registry, { force: true });
+        if (unreachable && target.registry) rmSync(target.registry, { force: true });
       }
     }
     throw Object.assign(new Error("No running map found. Start bin/map-pane --split (or --browser) first."), { noMap: true });
