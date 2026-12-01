@@ -1,5 +1,6 @@
 // The Claude Code plugin, the Codex plugin and the Pi package ship one version; bump them together.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
@@ -13,6 +14,29 @@ test("the three copies of the code-mode helper are the same", () => {
   const copies = [".agents/skills/map-pane/SKILL.md", "docs/code-mode.md", "docs/guide.html"].map(helper);
   assert.ok(copies[0], "the skill has the helper");
   for (const copy of copies) assert.equal(copy, copies[0]);
+});
+
+// "ArcGIS" is a trademark: no name we own may contain it. SDK identifiers and plain mentions are fine.
+test("no name we own contains arcgis", () => {
+  const root = new URL("../../", import.meta.url);
+  const files = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
+  const names = [...files]; // folders and files
+  const collect = (value) => {
+    if (Array.isArray(value)) return value.forEach(collect);
+    if (value && typeof value === "object") for (const [key, child] of Object.entries(value)) {
+      if (["name", "displayName", "title"].includes(key) && typeof child === "string") names.push(child);
+      else collect(child);
+    }
+  };
+  for (const path of ["package.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".codex-plugin/plugin.json", ".agents/plugins/marketplace.json"])
+    collect(JSON.parse(readFileSync(new URL(path, root), "utf8")));
+  // Env vars, headers and page titles in our code and skill.
+  for (const file of files.filter((f) => /^(mappane|\.agents)\/.*\.(mjs|js|html|cmd|md)$|^mappane\/bin\//.test(f))) {
+    const text = readFileSync(new URL(file, root), "utf8");
+    for (const [name] of text.matchAll(/\bMAP_PANE_\w+|["'`]x-[\w-]+["'`]|<title>[^<]*/gi)) names.push(name);
+  }
+  names.push(readFileSync(new URL(".agents/skills/map-pane/SKILL.md", root), "utf8").match(/^name: (.*)$/m)[1]);
+  assert.deepEqual(names.filter((name) => /arcgis/i.test(name)), []);
 });
 
 test("every manifest has the same version", () => {

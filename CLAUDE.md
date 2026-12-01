@@ -17,6 +17,7 @@ It replaces `mraad/claude-mod-map` and `mraad/ghostty-map-pane` (deprecated).
 
 Never put "arcgis" in a name we own (folders, plugin, tools, env vars, headers, paths, titles): it is a trademark.
 SDK identifiers (`@arcgis/core`, `<arcgis-*>`, `$arcgis`, CDN and service URLs) and plain mentions of the SDK are fine.
+`manifests.test.mjs` enforces it on tracked paths, manifest names, `MAP_PANE_*` env vars, `x-*` headers and page titles.
 
 Docs: `docs/guide.html` (STE100 HTML manual, images inline; rebuild it when behavior changes), `docs/standalone.md`, `docs/architecture.md` (protocol, ops, security), `docs/run-js.md` (`run_js` contract and examples), `docs/code-mode.md` (Claude Code code mode through `$`, Node library `run`/`connect`). Update them when behavior changes.
 
