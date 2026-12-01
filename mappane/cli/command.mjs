@@ -227,7 +227,7 @@ export function connect({ socket } = {}) {
         if (!gone.includes(error.code)) throw Object.assign(error, { socket: target.path });
         if (pinned) throw Object.assign(error, { noMap: true });
         // A killed Windows bridge leaves its registry file behind: drop it once its pipe is gone.
-        if (target.registry) rmSync(target.registry, { force: true });
+        if (target.registry && ["ENOENT", "ECONNREFUSED"].includes(error.code)) rmSync(target.registry, { force: true });
       }
     }
     throw Object.assign(new Error("No running map found. Start bin/map-pane --split (or --browser) first."), { noMap: true });
