@@ -43,7 +43,7 @@ Or ask in plain words.
 The CLI, from the repository folder:
 
 ```sh
-mappane/bin/map-pane --split                       # macOS Ghostty split
+mappane/bin/map-pane --split                       # macOS Ghostty split (right; or --split left|top|bottom)
 mappane/bin/map-pane --tab                         # Linux Ghostty tab (1.4+)
 mappane/bin/map-pane --browser                     # or in the default browser (--close stops it)
 mappane/bin/map-command go_to location 'Paris, France'

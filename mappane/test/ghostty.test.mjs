@@ -30,3 +30,17 @@ test("macOS split preserves paths with spaces in the new shell", { skip: process
   const command = execFileSync(launcher, ["--split"], { env, encoding: "utf8" });
   assert.equal(execFileSync("bash", ["-c", command], { encoding: "utf8" }), env.CHROME);
 });
+
+test("macOS split takes a side, right by default, and rejects others", { skip: process.platform === "win32" }, (t) => {
+  const bin = mkdtempSync(join(tmpdir(), "ghostty-test-"));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  writeFileSync(join(bin, "uname"), "#!/bin/sh\necho Darwin\n", { mode: 0o755 });
+  writeFileSync(join(bin, "ps"), "#!/bin/sh\necho ttys001\n", { mode: 0o755 });
+  writeFileSync(join(bin, "osascript"), '#!/bin/sh\nprintf "%s" "$4"\n', { mode: 0o755 });
+  const launcher = fileURLToPath(new URL("../bin/map-pane", import.meta.url));
+  const env = { PATH: bin + ":" + process.env.PATH };
+  const side = (...a) => execFileSync(launcher, ["--split", ...a], { env, encoding: "utf8" });
+  assert.equal(side(), "right");
+  assert.deepEqual(["right", "left", "top", "bottom"].map((s) => side(s)), ["right", "left", "up", "down"]);
+  assert.throws(() => side("middle"), (e) => /takes right, left, top or bottom/.test(e.stderr));
+});
