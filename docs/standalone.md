@@ -44,6 +44,7 @@ All paths in this guide start at the repository folder.
 
 ```sh
 mappane/bin/map-pane --split   # open a split to the right of the terminal that ran it
+mappane/bin/map-pane --split bottom  # or left, top, bottom (default right)
 mappane/bin/map-pane           # run in the current terminal
 mappane/bin/map-pane --browser # open the map in the default browser
 ```

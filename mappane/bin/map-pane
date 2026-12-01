@@ -1,7 +1,7 @@
 #!/bin/bash
 # Show the map in this terminal (Kitty graphics); start a bridge in the background if none runs.
 #   bin/map-pane           run in the current terminal
-#   bin/map-pane --split   open a new Ghostty split to the right and run there
+#   bin/map-pane --split [right|left|top|bottom]   open a new Ghostty split (default right) and run there
 #   bin/map-pane --tab     open a Linux Ghostty tab and run there
 #   bin/map-pane --browser open the map in the default browser; start a detached bridge if none runs
 #   bin/map-pane --close   stop the bridge that --browser started and close its Chrome tabs
@@ -39,6 +39,10 @@ fi
 
 if [ "${1:-}" = "--split" ]; then
   if [ "$OS" != Darwin ]; then echo "map-pane: use --tab for a Linux Ghostty tab, or run map-pane inside an existing split" >&2; exit 1; fi
+  case "${2:-right}" in
+    right|left) SIDE="${2:-right}" ;; top) SIDE=up ;; bottom) SIDE=down ;;
+    *) echo "map-pane: --split takes right, left, top or bottom, not '$2'" >&2; exit 1 ;;
+  esac
   # Type the command into a normal shell with "exec". A surface started with
   # "command" stays open after exit ("Process exited"); a shell that ends closes the split.
   # The split starts a fresh login shell, so forward this terminal's settings explicitly.
@@ -51,7 +55,7 @@ if [ "${1:-}" = "--split" ]; then
     if [ -n "$T" ] && [ "$T" != "??" ]; then TTY="/dev/$T"; break; fi
     PID="$(ps -o ppid= -p "$PID" | tr -d ' ')"
   done
-  exec osascript - "$CMD $(printf %q "$DIR/bin/map-pane")" "$TTY" <<'APPLESCRIPT'
+  exec osascript - "$CMD $(printf %q "$DIR/bin/map-pane")" "$TTY" "$SIDE" <<'APPLESCRIPT'
 on run argv
   tell application "Ghostty"
     set cfg to new surface configuration
@@ -63,7 +67,17 @@ on run argv
     else
       set target to focused terminal of selected tab of front window
     end if
-    split target direction right with configuration cfg
+    -- Directions are enumerations, not strings, so each needs its own literal.
+    set side to item 3 of argv
+    if side is "left" then
+      split target direction left with configuration cfg
+    else if side is "up" then
+      split target direction up with configuration cfg
+    else if side is "down" then
+      split target direction down with configuration cfg
+    else
+      split target direction right with configuration cfg
+    end if
   end tell
 end run
 APPLESCRIPT

@@ -36,6 +36,7 @@ On Windows only the browser map works (`--browser`); there is no split.
 
 1. Run `scripts/map-command extent`. It returns the current view if a map is running.
 2. If it fails with `No running map found`, use `scripts/map-pane --split` on macOS or `scripts/map-pane --tab` on Linux when using Ghostty. Otherwise use `scripts/map-pane --browser`. The launcher returns before the map loads.
+   `--split` opens to the right; add `left`, `top` or `bottom` if the user asks for another side.
    If `MAP_PANE_SOCKET` is set and it fails with `ENOENT` or `ECONNREFUSED`, that map stopped.
    Tell the user, unset `MAP_PANE_SOCKET` and run `extent` again before you open a split.
    If another map answers, confirm with the user that it is the intended map before you change it.
