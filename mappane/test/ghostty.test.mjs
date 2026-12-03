@@ -30,9 +30,11 @@ test("macOS split types a short line and passes settings as the environment", { 
   const env = { PATH: bin + ":" + process.env.PATH + ":/x".repeat(600), CHROME: "/a path/chrome" };
   const [typed, ...vars] = execFileSync(launcher, ["--split"], { env, encoding: "utf8" }).split("\0");
   assert.ok(typed.length < 1024, typed);
-  assert.deepEqual(vars, ["PATH=" + env.PATH, "CHROME=" + env.CHROME, ""]);
+  assert.deepEqual(vars, ["PATH=" + env.PATH, "CHROME=" + env.CHROME, "MAP_PANE_PATH=" + env.PATH, ""]);
+  // Startup files that replace PATH (here: no node on it) must not stop the launcher.
   writeFileSync(join(bin, "node"), '#!/bin/sh\nprintf "%s" "$CHROME"\n', { mode: 0o755 });
-  assert.equal(execFileSync("bash", ["-c", typed], { env, encoding: "utf8" }), env.CHROME);
+  const shell = { PATH: "/usr/bin:/bin", MAP_PANE_PATH: env.PATH, CHROME: env.CHROME };
+  assert.equal(execFileSync("/bin/bash", ["-c", typed], { env: shell, encoding: "utf8" }), env.CHROME);
 });
 
 test("macOS split takes a side, right by default, and rejects others", { skip: process.platform === "win32" }, (t) => {

@@ -6,6 +6,8 @@
 #   bin/map-pane --browser open the map in the default browser; start a detached bridge if none runs
 #   bin/map-pane --close   stop the bridge that --browser started and close its Chrome tabs
 set -euo pipefail
+# --split hands the caller's PATH over in MAP_PANE_PATH: shell startup files can replace PATH.
+if [ -n "${MAP_PANE_PATH:-}" ]; then PATH="$MAP_PANE_PATH"; unset MAP_PANE_PATH; fi
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 # Windows (Git Bash, MSYS): ps and osascript are missing or differ; the Node launcher does the same job.
 OS="$(uname -s)"
@@ -56,7 +58,7 @@ if [ "${1:-}" = "--split" ]; then
     if [ -n "$T" ] && [ "$T" != "??" ]; then TTY="/dev/$T"; break; fi
     PID="$(ps -o ppid= -p "$PID" | tr -d ' ')"
   done
-  exec osascript - "exec $(printf %q "$DIR/bin/map-pane")" "$TTY" "$SIDE" "${ARGS[@]}" <<'APPLESCRIPT'
+  exec osascript - "exec $(printf %q "$DIR/bin/map-pane")" "$TTY" "$SIDE" "${ARGS[@]}" "MAP_PANE_PATH=$PATH" <<'APPLESCRIPT'
 on run argv
   tell application "Ghostty"
     set cfg to new surface configuration
