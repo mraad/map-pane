@@ -45,8 +45,9 @@ if [ "${1:-}" = "--split" ]; then
   esac
   # Type the command into a normal shell with "exec". A surface started with
   # "command" stays open after exit ("Process exited"); a shell that ends closes the split.
-  # The split starts a fresh login shell, so forward this terminal's settings explicitly.
-  CMD="exec env$(printf ' %q' "${ARGS[@]}")"
+  # The split starts a fresh login shell, so forward this terminal's settings as its environment,
+  # not in the typed line: the shell is still in canonical mode, where macOS drops a line over
+  # 1024 bytes (MAX_CANON), and a long PATH alone passes that.
   # Split the terminal that launched us, not the front window. Agents run commands without a
   # controlling terminal, so take the first tty up the parent chain.
   TTY="" PID=$$
@@ -55,10 +56,11 @@ if [ "${1:-}" = "--split" ]; then
     if [ -n "$T" ] && [ "$T" != "??" ]; then TTY="/dev/$T"; break; fi
     PID="$(ps -o ppid= -p "$PID" | tr -d ' ')"
   done
-  exec osascript - "$CMD $(printf %q "$DIR/bin/map-pane")" "$TTY" "$SIDE" <<'APPLESCRIPT'
+  exec osascript - "exec $(printf %q "$DIR/bin/map-pane")" "$TTY" "$SIDE" "${ARGS[@]}" <<'APPLESCRIPT'
 on run argv
   tell application "Ghostty"
     set cfg to new surface configuration
+    set environment variables of cfg to items 4 thru -1 of argv
     set initial input of cfg to (item 1 of argv) & linefeed
     set matches to every terminal whose tty is (item 2 of argv)
     -- Not launched from Ghostty: no terminal owns the tty, so use the front window.

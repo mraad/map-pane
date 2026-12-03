@@ -46,7 +46,7 @@ Suites: `mappane/web/server.test.mjs` (bridge over TCP, ports 18765/18766), `map
 - The bridge reads page files once; a page change needs a bridge restart. `__PAGE_VERSION__` makes open pages reload.
 - `web/app.js` sets `window.view`; e2e tests use it.
 - Kitty pane: ack screencast frames in the `stdout.write` callback; frames use `q=2`; `quit()` cleans up on every exit path.
-- `--split` uses `initial input` + `exec`, and targets the launcher's tty.
+- `--split` uses `initial input` + `exec`, and targets the launcher's tty. Settings go in `environment variables`, never the typed line (macOS drops a canonical-mode line over 1024 bytes).
 - Windows: no `process.getuid`, no Unix socket, no signals. Keep `ownerId()`, the named pipe + registry file, and `/shutdown` (socket only). `launch.test.mjs` runs on every platform; keep it free of bash.
 - Zoom only through `extentOf` in `app.js` (`queryExtent()` honours `definitionExpression`; one match uses the feature's geometry, since SDK 5.2 pads a one-point extent wrongly). GeoParquet with no `crs` gets OGC:CRS84.
 - One GeoJSON reader: `toGraphics` in `web/geojson.js` (ring order, checks) serves `add_graphic`, `graphics` and GeoPackage.
