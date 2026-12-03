@@ -8,30 +8,30 @@ import { createServer, request } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { serverReady } from '../test/helpers/server-url.mjs'
 
-const PORT = 18765
-const OTHER_PORT = 18766
+let PORT
 const SERVER = new URL('./server.mjs', import.meta.url).pathname
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 let bridge
 
-const startBridge = async (port, env = {}) => {
+const startBridge = async (port = 0, env = {}, options = {}) => {
   const child = spawn(process.execPath, [SERVER, String(port)], {
     env: { ...process.env, CHROME: '/usr/bin/false', MAP_PANE_TOKEN: 'test-token', ...env },
   })
-  child.lines = []
-  child.stdout.on('data', chunk => child.lines.push(...String(chunk).split('\n').filter(Boolean)))
-  while (!child.lines.some(line => line.startsWith('bridge:') || line.startsWith('BRIDGE down'))) await sleep(20)
-  return child
+  const ready = await serverReady(child, options)
+  return Object.assign(child, ready, ready.url ? { port: Number(new URL(ready.url).port) } : {})
 }
 const stopBridge = async child => {
-  if (child.exitCode !== null) return
+  if (!child || child.exitCode !== null || child.signalCode !== null) return
+  const exited = once(child, 'exit')
   child.kill()
-  await once(child, 'exit')
+  await exited
 }
 
 before(async () => {
-  bridge = await startBridge(PORT, { MAP_PANE_TIMEOUT_MS: '1000', MAP_PANE_JS_TIMEOUT_MS: '200' })
+  bridge = await startBridge(0, { MAP_PANE_TIMEOUT_MS: '1000', MAP_PANE_JS_TIMEOUT_MS: '200' })
+  PORT = bridge.port
 })
 after(() => stopBridge(bridge))
 
@@ -90,7 +90,7 @@ test('/cmd with no map page answers 503 with the map state', async () => {
 })
 
 test('a foreign Host (DNS rebinding) or Origin (other web page) is refused', async () => {
-  assert.equal((await call('GET', '/state', { headers: { host: 'evil.example:18765' } })).status, 403)
+  assert.equal((await call('GET', '/state', { headers: { host: `evil.example:${PORT}` } })).status, 403)
   const crossSite = await call('POST', '/cmd', {
     body: { op: 'add_layer', args: { type: 'geojson', path: '/etc/hosts' } },
     headers: { origin: 'https://evil.example', 'content-type': 'text/plain' },
@@ -419,17 +419,17 @@ test('a command one page refused and another never answered stays in the log: th
 
 test('a page that opens after a login gets the login first, then the log', async t => {
   // Its own bridge: the login stays in memory and would reach every later test's pages.
-  const own = await startBridge(OTHER_PORT)
+  const own = await startBridge()
   t.after(() => stopBridge(own))
   // Holds back its answer to T3 until `release`, so another page connects while that login is pending.
   let release
   const held = new Promise(resolve => { release = resolve })
-  const first = page({ port: OTHER_PORT, answer: m => (m.args?.token === 'T3' ? held.then(() => ({ ok: true, result: {} })) : { ok: true, result: {} }) })
+  const first = page({ port: own.port, answer: m => (m.args?.token === 'T3' ? held.then(() => ({ ok: true, result: {} })) : { ok: true, result: {} }) })
   t.after(() => first.close())
   await first.until(() => first.messages.length)
-  assert.equal((await cmd('login', { token: 'T1', userId: 'u1' }, OTHER_PORT)).status, 200)
-  assert.equal((await cmd('set_basemap', { basemap: 'arcgis/navigation' }, OTHER_PORT)).status, 200)
-  const later = page({ port: OTHER_PORT })
+  assert.equal((await cmd('login', { token: 'T1', userId: 'u1' }, own.port)).status, 200)
+  assert.equal((await cmd('set_basemap', { basemap: 'arcgis/navigation' }, own.port)).status, 200)
+  const later = page({ port: own.port })
   t.after(() => later.close())
   await later.until(() => later.messages.some(m => m.op === 'set_basemap'))
   const ops = later.messages.map(m => m.op)
@@ -437,50 +437,50 @@ test('a page that opens after a login gets the login first, then the log', async
   assert.ok(ops.indexOf('login') < ops.indexOf('set_basemap'), ops.join(' '))
   later.close()
   const cursor = later.ids.at(-1)
-  assert.equal((await cmd('login', { token: 'T2' }, OTHER_PORT)).status, 200)
-  await cmd('set_basemap', { basemap: 'osm' }, OTHER_PORT)
-  const back = page({ port: OTHER_PORT, lastEventId: cursor })
+  assert.equal((await cmd('login', { token: 'T2' }, own.port)).status, 200)
+  await cmd('set_basemap', { basemap: 'osm' }, own.port)
+  const back = page({ port: own.port, lastEventId: cursor })
   t.after(() => back.close())
   await back.until(() => back.messages.some(m => m.op === 'set_basemap'))
   assert.deepEqual(back.messages.map(m => m.op), ['login', 'set_basemap'])
   assert.equal(back.messages[0].args.token, 'T2')
   back.close()
   // A page that connects while T3 is pending is no target: it gets T2, then a command after T3.
-  const login = cmd('login', { token: 'T3' }, OTHER_PORT)
+  const login = cmd('login', { token: 'T3' }, own.port)
   await first.until(() => first.messages.some(m => m.args?.token === 'T3'))
-  const mid = page({ port: OTHER_PORT })
+  const mid = page({ port: own.port })
   t.after(() => mid.close())
   await mid.until(() => mid.messages.some(m => m.op === 'login'))
   release()
   assert.equal((await login).status, 200)
-  await cmd('set_basemap', { basemap: 'topo' }, OTHER_PORT)
+  await cmd('set_basemap', { basemap: 'topo' }, own.port)
   await mid.until(() => mid.messages.some(m => m.args?.basemap === 'topo'))
   assert.deepEqual(mid.messages.filter(m => m.op === 'login').map(m => m.args.token), ['T2'])
   mid.close()
-  const again = page({ port: OTHER_PORT, lastEventId: mid.ids.at(-1) })
+  const again = page({ port: own.port, lastEventId: mid.ids.at(-1) })
   t.after(() => again.close())
   await again.until(() => again.messages.some(m => m.op === 'login'))
   assert.equal(again.messages.find(m => m.op === 'login')?.args.token, 'T3', 'a reconnecting page gets the login it missed')
 })
 
 test('a slow older login cannot replace a newer successful login in replay', async t => {
-  const own = await startBridge(OTHER_PORT)
+  const own = await startBridge()
   t.after(() => stopBridge(own))
   const openPage = (options = {}) => {
-    const tab = page({ port: OTHER_PORT, ...options })
+    const tab = page({ port: own.port, ...options })
     t.after(() => tab.close())
     return tab
   }
   const first = openPage({ answer: () => null })
   await first.until(() => first.messages.length)
-  const older = cmd('login', { token: 'older' }, OTHER_PORT)
+  const older = cmd('login', { token: 'older' }, own.port)
   await first.until(() => first.messages.some(m => m.op === 'login'))
   const { id, tab } = first.messages.at(-1)
 
   const second = openPage()
   await second.until(() => second.messages.length)
-  assert.equal((await cmd('login', { token: 'newer' }, OTHER_PORT)).status, 200)
-  await call('POST', '/ack', { port: OTHER_PORT, body: { id, tab, ok: true } })
+  assert.equal((await cmd('login', { token: 'newer' }, own.port)).status, 200)
+  await call('POST', '/ack', { port: own.port, body: { id, tab, ok: true } })
   assert.equal((await older).status, 200)
 
   const later = openPage()
@@ -554,16 +554,17 @@ test('a command acknowledged after clear still answers without restoring the old
 })
 
 test('a bridge that cannot get its port says so and exits', { timeout: 15000 }, async () => {
-  const second = await startBridge(PORT)
-  assert.match(second.lines.find(line => line.startsWith('BRIDGE down')), /port 18765 is held/)
+  const second = await startBridge(PORT, {}, { allowDown: true })
+  assert.equal(second.down, `port ${PORT} is held by another program`)
+  assert.equal(second.url, undefined)
   await stopBridge(second)
 })
 
 test('a timeout that is zero or not a number keeps the 15 s default', async () => {
-  const odd = await startBridge(OTHER_PORT, { MAP_PANE_TIMEOUT_MS: 'abc' })
-  const slow = page({ port: OTHER_PORT, answer: () => sleep(300).then(() => ({ ok: true, result: {} })) })
+  const odd = await startBridge(0, { MAP_PANE_TIMEOUT_MS: 'abc' })
+  const slow = page({ port: odd.port, answer: () => sleep(300).then(() => ({ ok: true, result: {} })) })
   await slow.until(() => slow.messages.length)
-  assert.equal((await cmd('clear_graphics', {}, OTHER_PORT)).status, 200)
+  assert.equal((await cmd('clear_graphics', {}, odd.port)).status, 200)
   slow.close()
   await stopBridge(odd)
 })

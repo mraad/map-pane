@@ -364,7 +364,7 @@ const ops = {
     }
   },
 
-  // A fixed width and height give the same picture size from the pane and the browser.
+  // Screenshot dimensions default to the current view size; callers may override them.
   async screenshot({ width = view.width, height = view.height }) {
     const { dataUrl } = await view.takeScreenshot({ format: 'png', width, height })
     return { dataUrl, width, height }

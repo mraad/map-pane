@@ -258,8 +258,7 @@ export async function run(argv, { stdin = process.stdin, socket } = {}) {
     const value = options[flag];
     if (value) options[flag] = JSON.parse(/^\s*[[{]/.test(value) ? value : await readFile(value, "utf8"));
   }
-  // The only flag without a value: the code only reads the map, so the bridge does not replay it.
-  // login --arcctl takes arcctl's saved session instead of a new sign-in.
+  // Boolean flags: login --arcctl uses a saved session; js --read-only prevents replay.
   if (name === "login" && args.includes("--arcctl")) {
     args.splice(args.indexOf("--arcctl"), 1);
     options.arcctl = true;

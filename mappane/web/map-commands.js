@@ -113,7 +113,7 @@ function featureCollection(layer) {
 const GEOMETRY = { point: "esriGeometryPoint", multipoint: "esriGeometryMultipoint", polyline: "esriGeometryPolyline", polygon: "esriGeometryPolygon" };
 
 const isBridgeFile = url => url && new URL(url, location.href).href.startsWith(`${location.origin}/files/`);
-// A Parquet layer has no layer.url: its files are in data.urls (urls before SDK 5.1).
+// A Parquet layer has no layer.url: its files are in data.urls; legacy urls aliases that collection.
 const list = urls => urls?.toArray?.() ?? urls ?? [];
 const isBridgeLayer = layer => [layer.url, ...list(layer.data?.urls), ...list(layer.urls)].some(isBridgeFile);
 
@@ -121,7 +121,7 @@ export async function saveWebMap(view, { title }) {
   if (typeof title !== "string" || !title.trim()) throw new Error("save-webmap needs a title");
   if (!signedInPortal) throw new Error("save-webmap needs a sign-in. Run bin/map-command login first");
   const layers = view.map.layers.toArray();
-  const temporary = (view.map.allLayers ?? view.map.layers).toArray().filter(isBridgeLayer);
+  const temporary = view.map.allLayers.toArray().filter(isBridgeLayer);
   if (temporary.length) throw new Error(`Cannot save layers served by the local bridge: ${temporary.map(layer => layer.title || layer.id).join(", ")}. Use a permanent URL, or import the data as GeoJSON with graphics and remove the local layer.`);
   const unsupported = layers.find((layer) => layer.type === "graphics");
   if (unsupported) throw new Error(`Layer ${unsupported.title} has mixed geometry and cannot be saved`);

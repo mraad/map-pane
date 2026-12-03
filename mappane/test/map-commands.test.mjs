@@ -89,7 +89,8 @@ test("save-webmap needs a sign-in, saves a basemap-only WebMap, then writes ever
   // No clone(): most SDK 5.2 layers have none, so save-webmap writes toJSON() instead.
   const service = { id: "service", type: "map-image", url: "https://example.com/MapServer", toJSON: () => ({ id: "service", layerType: "ArcGISMapServiceLayer" }) };
   let layers = [local, service];
-  const view = { map: { layers: { toArray: () => layers }, basemap: json("basemap") }, viewpoint: json("viewpoint"), spatialReference: json("sr") };
+  let descendants = [];
+  const view = { map: { layers: { toArray: () => layers }, allLayers: { toArray: () => [...layers, ...descendants] }, basemap: json("basemap") }, viewpoint: json("viewpoint"), spatialReference: json("sr") };
   let created, updated;
   globalThis.$arcgis = { import: async (name) => {
     if (name.endsWith("Portal.js")) return class { constructor({ url }) { this.url = url; } async load() {} };
@@ -115,6 +116,11 @@ test("save-webmap needs a sign-in, saves a basemap-only WebMap, then writes ever
   layers = [{ title: "Sites", type: "csv", url: "/files/key/sites.csv" }];
   await assert.rejects(saveWebMap(view, input), /local bridge: Sites/);
   assert.equal(created, undefined);
+  layers = [{ title: "Group", type: "group" }];
+  descendants = [{ title: "Nested CSV", type: "csv", url: "/files/key/nested.csv" }];
+  await assert.rejects(saveWebMap(view, input), /local bridge: Nested CSV/);
+  assert.equal(created, undefined);
+  descendants = [];
   layers = [local, service];
   assert.deepEqual(await saveWebMap(view, input), {
     id: "item1", title: "Wells", owner: "me", access: "private", layers: 2, url: "https://portal.example.com/home/item.html?id=item1",
