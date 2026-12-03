@@ -31,7 +31,7 @@ claude plugin validate .                   # Claude marketplace + skill-only plu
 mappane/bin/map-pane --split               # Ghostty split (--browser: default browser)
 ```
 
-Suites: `mappane/web/server.test.mjs` (bridge over TCP, ports 18765/18766), `mappane/test/cli.test.mjs` (CLI over the socket, free port),
+Suites: `mappane/web/server.test.mjs` (bridge over TCP, OS-assigned ports), `mappane/test/cli.test.mjs` (CLI over the socket, free port),
 `e2e.test.mjs` (Chrome + network), `lib`, `commands`, `geopackage`, `map-commands`, `server-url`, `manifests` (pure),
 `open-page`, `startup`, `pane`, `browser` (Chrome). Chrome suites are timing-sensitive: run them one at a time (`npm test` does).
 

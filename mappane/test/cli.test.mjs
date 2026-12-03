@@ -11,32 +11,23 @@ import { after, before, test } from "node:test";
 import { Readable } from "node:stream";
 import { arcctlSession, connect, run, request, toOp } from "../cli/command.mjs";
 import { BASEMAPS } from "../web/commands.js";
+import { serverReady } from "./helpers/server-url.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
 const tmp = mkdtempSync("/tmp/map-command-test-");
 let bridge, url, socket;
 
-// Starts a bridge on a free port; resolves on its `bridge:` or `BRIDGE down` line.
-function startBridge(env = {}) {
+// Starts on a free port; readiness means the command socket is listening.
+async function startBridge(env = {}, options = {}) {
   const child = spawn(process.execPath, [join(ROOT, "web/server.mjs"), "0"], { env: {
     ...process.env, TMPDIR: tmp, CHROME: "/usr/bin/false", MAP_PANE_TOKEN: "test-token", MAP_PANE_EXTENT: "", ...env,
   } });
-  child.out = "";
-  return new Promise((ok, fail) => {
-    child.stdout.on("data", (d) => {
-      child.out += d;
-      // Ready once the socket listens (after `bridge:`), or down.
-      if (/^SOCKET .*\n|^BRIDGE down .*\n/m.test(child.out)) ok(child);
-    });
-    child.on("exit", () => ok(child));
-    child.on("error", fail);
-  });
+  return Object.assign(child, await serverReady(child, { socket: true, ...options }));
 }
 
 before(async () => {
   bridge = await startBridge({ MAP_PANE_BASEMAP: "gray-vector", MAP_PANE_CENTER: "51.5,-0.12", MAP_PANE_ZOOM: "7" });
-  url = bridge.out.match(/^bridge: (\S+)/m)[1];
-  socket = bridge.out.match(/^SOCKET (\S+)/m)[1];
+  ({ url, socket } = bridge);
 });
 after(async () => {
   if (bridge?.exitCode === null) {
@@ -113,11 +104,11 @@ test("the page is served as fixed files under one version; other paths are not",
 
 test("the bridge serves the start view from MAP_PANE_* variables and refuses bad ones at startup", async () => {
   assert.deepEqual(await (await fetch(`${url}api/start`)).json(), { basemap: "gray-vector", center: [-0.12, 51.5], zoom: 7 });
-  const bad = await startBridge({ MAP_PANE_ZOOM: "30", MAP_PANE_CENTER: "0,0" });
+  const bad = await startBridge({ MAP_PANE_ZOOM: "30", MAP_PANE_CENTER: "0,0" }, { allowDown: true });
   if (bad.exitCode === null) await once(bad, "exit");
   assert.equal(bad.exitCode, 1);
-  assert.match(bad.out, /^BRIDGE down MAP_PANE_ZOOM must be between 0 and 23$/m);
-  assert.doesNotMatch(bad.out, /^bridge:/m);
+  assert.equal(bad.down, "MAP_PANE_ZOOM must be between 0 and 23");
+  assert.equal(bad.url, undefined);
 });
 
 test("run() and connect() are the CLI as calls: same ops, results returned, errors thrown", { timeout: 10_000 }, async (t) => {
