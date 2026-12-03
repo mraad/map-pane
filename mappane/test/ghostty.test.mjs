@@ -18,17 +18,23 @@ test("Linux tab launches the pane with intact environment arguments", { skip: pr
   assert.deepEqual(args, ["+new-tab", "-e", "env", "PATH=" + env.PATH, "CHROME=" + env.CHROME, launcher, ""]);
 });
 
-test("macOS split preserves paths with spaces in the new shell", { skip: process.platform === "win32" }, (t) => {
+test("macOS split types a short line and passes settings as the environment", { skip: process.platform === "win32" }, (t) => {
   const bin = mkdtempSync(join(tmpdir(), "ghostty-test-"));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
   writeFileSync(join(bin, "uname"), "#!/bin/sh\necho Darwin\n", { mode: 0o755 });
   writeFileSync(join(bin, "ps"), "#!/bin/sh\necho ttys001\n", { mode: 0o755 });
-  writeFileSync(join(bin, "osascript"), '#!/bin/sh\nprintf "%s" "$2"\n', { mode: 0o755 });
-  writeFileSync(join(bin, "node"), '#!/bin/sh\nprintf "%s" "$CHROME"\n', { mode: 0o755 });
+  // Print the typed line, then each environment item (argv 5 on), NUL-separated.
+  writeFileSync(join(bin, "osascript"), '#!/bin/sh\nshift\nprintf "%s\\0" "$1"\nshift 3\nprintf "%s\\0" "$@"\n', { mode: 0o755 });
   const launcher = fileURLToPath(new URL("../bin/map-pane", import.meta.url));
-  const env = { PATH: bin + ":" + process.env.PATH, CHROME: "/a path/chrome" };
-  const command = execFileSync(launcher, ["--split"], { env, encoding: "utf8" });
-  assert.equal(execFileSync("bash", ["-c", command], { encoding: "utf8" }), env.CHROME);
+  // A long PATH must not reach the typed line: macOS drops a canonical-mode line over 1024 bytes.
+  const env = { PATH: bin + ":" + process.env.PATH + ":/x".repeat(600), CHROME: "/a path/chrome" };
+  const [typed, ...vars] = execFileSync(launcher, ["--split"], { env, encoding: "utf8" }).split("\0");
+  assert.ok(typed.length < 1024, typed);
+  assert.deepEqual(vars, ["PATH=" + env.PATH, "CHROME=" + env.CHROME, "MAP_PANE_PATH=" + env.PATH, ""]);
+  // Startup files that replace PATH (here: no node on it) must not stop the launcher.
+  writeFileSync(join(bin, "node"), '#!/bin/sh\nprintf "%s" "$CHROME"\n', { mode: 0o755 });
+  const shell = { PATH: "/usr/bin:/bin", MAP_PANE_PATH: env.PATH, CHROME: env.CHROME };
+  assert.equal(execFileSync("/bin/bash", ["-c", typed], { env: shell, encoding: "utf8" }), env.CHROME);
 });
 
 test("macOS split takes a side, right by default, and rejects others", { skip: process.platform === "win32" }, (t) => {
