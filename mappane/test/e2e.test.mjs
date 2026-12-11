@@ -9,6 +9,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { parseInput, toCdp } from "../pane/lib.mjs";
 import { openPage } from "../pane/pane.mjs";
 import { connect, toOp } from "../cli/command.mjs";
@@ -193,7 +194,7 @@ test("MapServer and FeatureServer commands load real SDK layers", { timeout: 60_
 });
 
 test("URL commands load GeoJSON and GeoPackage into real map layers", async (t) => {
-  const dir = mkdtempSync("/tmp/map-url-test-");
+  const dir = mkdtempSync(join(tmpdir(), "map-url-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "data.gpkg");
   const db = new DatabaseSync(file);
