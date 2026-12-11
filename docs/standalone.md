@@ -54,6 +54,7 @@ If one answers, the pane shows that map. If the launcher finds no running bridge
 The launcher skips a socket that is gone or that drops the connection. If discovery fails in another way or takes more than five seconds, the launcher reports an error, names the socket, and exits.
 
 With `--browser`, the launcher opens the map page in the default browser and prints `{"url": ...}`.
+The URL ends in `?k=<key>`: the bridge key. A page without it cannot connect, so open that exact URL.
 If discovery finds no running bridge, the launcher starts one in the background. That bridge continues after the launcher stops.
 
 ## 3. Use the pane
@@ -105,6 +106,7 @@ Each command prints JSON. A failed command prints an error and exits with status
 | `map-service <url>` | Adds a MapServer. |
 | `feature-service <url>` | Adds a FeatureServer. A root URL adds all layers. A numbered URL adds one. |
 | `geojson <url>` | Adds GeoJSON from a URL. |
+| `parquet <url>` | Adds GeoParquet from a URL. The map reads a file without `crs` as WGS84. |
 | `geopackage <url> [table]` | Adds the vector tables of a GeoPackage, one layer each. |
 | `graphics <file \| - \| JSON> [--title <name>] [--renderer <file \| JSON>] [--labels <file \| JSON>]` | Adds GeoJSON from a file, standard input or inline JSON. |
 | `js <file.js \| - \| code> [--timeout <ms>] [--read-only]` | Runs JavaScript in the map page. Prints the returned `value` and the `console` lines. See [Run JavaScript](#run-javascript). |

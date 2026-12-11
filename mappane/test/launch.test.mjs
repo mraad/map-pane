@@ -53,14 +53,14 @@ test("launch.mjs --browser starts one detached bridge, reuses it, and --close st
   // Every platform's temp variable; MAP_PANE_OPEN=0 opens no real browser.
   const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: "", MAP_PANE_OPEN: "0" };
   const launch = (flag) => run(process.execPath, [LAUNCH, flag], { env });
-  const state = join(tmp, `map-pane-browser-${ownerId()}`);
+  const state = join(tmp, `map-pane-${ownerId()}`, "browser.json");
   t.after(() => {
     if (existsSync(state)) { try { process.kill(JSON.parse(readFileSync(state, "utf8")).pid); } catch {} }
     rmSync(tmp, { recursive: true, force: true });
   });
 
   const first = JSON.parse((await launch("--browser")).stdout);
-  assert.match(first.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+  assert.match(first.url, /^http:\/\/127\.0\.0\.1:\d+\/\?k=[0-9a-f]{32}$/, "the page URL carries the bridge key");
   const { pid, socket } = JSON.parse(readFileSync(state, "utf8"));
   assert.ok(socket, "the bridge reported its command socket");
   process.kill(pid, 0); // the bridge outlives the launcher
@@ -69,20 +69,27 @@ test("launch.mjs --browser starts one detached bridge, reuses it, and --close st
 
   // The CLI finds the bridge on its own (socket on macOS and Linux, registered pipe on Windows).
   const info = JSON.parse((await run(process.execPath, [COMMAND, "--info"], { env })).stdout);
-  assert.equal(info.url, first.url);
+  assert.equal(info.page, first.url);
   await assert.rejects(run(process.execPath, [COMMAND, "extent"], { env }), (e) => e.code === 1 && /No map page is open/.test(e.stderr));
 
-  assert.equal(JSON.parse((await launch("--close")).stdout).closed, first.url);
+  assert.equal(JSON.parse((await launch("--close")).stdout).closed, new URL("/", first.url).href);
   // Gone means its socket or pipe no longer answers (a zombie can still pass kill -0 in a container).
   await assert.rejects(request(socket, "/api/info"));
   assert.ok(!existsSync(state));
   await assert.rejects(launch("--close"), (e) => e.code === 1 && /no map was opened with --browser/.test(e.stderr));
+
+  // A record another user plants in the shared temp folder is never read, so its log path is never deleted.
+  const canary = join(tmp, "canary.txt");
+  writeFileSync(canary, "keep");
+  writeFileSync(join(tmp, `map-pane-browser-${ownerId()}`), JSON.stringify({ pid: 1, url: "http://127.0.0.1:9/", log: canary, socket: null }));
+  await assert.rejects(launch("--close"), (e) => e.code === 1 && /no map was opened with --browser/.test(e.stderr));
+  assert.ok(existsSync(canary), "the planted log path survives");
 });
 
 test("parallel --browser calls start one bridge, and --close leaves none", { timeout: 60000 }, async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
   const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: "", MAP_PANE_OPEN: "0" };
-  const infoOf = (url) => fetch(`${url}api/info`).then((r) => r.json());
+  const infoOf = (url) => fetch(new URL("/api/info", url)).then((r) => r.json());
   let urls = [];
   t.after(async () => {
     for (const url of urls) await infoOf(url).then(({ pid }) => process.kill(pid)).catch(() => {});
@@ -121,8 +128,9 @@ test("a silent bridge makes discovery fail promptly without starting a second br
     code: 1,
     stderr: new RegExp(`could not check for a running bridge at ${RegExp.escape(socket)}:.*timeout`, "i"),
   });
-  assert.ok(!readdirSync(tmp).some((name) => name.startsWith("map-pane-bridge-")));
-  assert.ok(!existsSync(join(tmp, `map-pane-browser-${ownerId()}`)));
+  const dir = join(tmp, `map-pane-${ownerId()}`);
+  assert.ok(!existsSync(dir) || !readdirSync(dir).some((name) => name.startsWith("bridge-")));
+  assert.ok(!existsSync(join(dir, "browser.json")));
 });
 
 test("a bridge that drops the connection counts as gone, and --browser starts its own", { timeout: 30000 }, async (t) => {
@@ -138,7 +146,7 @@ test("a bridge that drops the connection counts as gone, and --browser starts it
   await once(server, "listening");
   const { stdout, stderr } = await run(process.execPath, [LAUNCH, "--browser"], { env });
   assert.equal(stderr, "");
-  assert.match(JSON.parse(stdout).url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+  assert.match(JSON.parse(stdout).url, /^http:\/\/127\.0\.0\.1:\d+\/\?k=[0-9a-f]{32}$/);
 });
 
 test("--info skips a newer socket that drops the connection and finds the older bridge", { skip: IS_WINDOWS && "Unix sockets", timeout: 15000 }, async (t) => {
@@ -173,9 +181,9 @@ if (process.argv[1]?.endsWith("pane.mjs")) {
   process.exit(0);
 }`);
   env.NODE_OPTIONS = `--import=${pathToFileURL(preload)}`;
-  const infoOf = (url) => fetch(`${url}api/info`).then((r) => r.json());
+  const infoOf = (url) => fetch(new URL("/api/info", url)).then((r) => r.json());
   const paneFiles = () => readdirSync(tmp).filter((name) => /^pane-\d+$/.test(name)).map((name) => join(tmp, name));
-  const paneUrls = () => paneFiles().map((path) => readFileSync(path, "utf8").replace("?embedded=1", "")).filter(Boolean);
+  const paneUrls = () => paneFiles().map((path) => readFileSync(path, "utf8").replace("&embedded=1", "")).filter(Boolean);
   const endPanes = () => paneFiles().forEach((path) => rmSync(path, { force: true }));
   const launched = [];
   const start = (...args) => {
@@ -199,7 +207,7 @@ if (process.argv[1]?.endsWith("pane.mjs")) {
   endPanes();
   await Promise.all(panes);
   await assert.rejects(infoOf(urls[0]), "the pane that started the bridge stopped it");
-  assert.deepEqual(readdirSync(tmp).filter((name) => name.startsWith("map-pane-bridge-")), [], "no log left");
+  assert.deepEqual(readdirSync(join(tmp, `map-pane-${ownerId()}`)).filter((name) => name.startsWith("bridge-")), [], "no log left");
 
   const mixed = [start(), start("--browser"), start(), start("--browser")];
   const opened = await Promise.all([mixed[1], mixed[3]]);
@@ -220,9 +228,11 @@ test("the bridge refuses /shutdown and hides its socket over TCP", { timeout: 30
     await run(process.execPath, [LAUNCH, "--close"], { env }).catch(() => {});
     rmSync(tmp, { recursive: true, force: true });
   });
-  const response = await fetch(`${url}shutdown`, { method: "POST", body: "{}" });
+  // Even with the bridge key: shutdown is for the socket only.
+  const response = await fetch(new URL(`/shutdown${new URL(url).search}`, url), { method: "POST", body: "{}" });
   assert.equal(response.status, 403);
-  const tcp = await fetch(`${url}api/info`);
+  assert.match((await response.json()).error, /shutdown needs the command socket/);
+  const tcp = await fetch(new URL("/api/info", url));
   assert.equal(tcp.status, 200, "the bridge still runs");
   assert.equal((await tcp.json()).socket, null, "TCP callers do not learn the socket");
   assert.ok(JSON.parse((await run(process.execPath, [COMMAND, "--info"], { env })).stdout).socket, "socket callers do");
@@ -246,7 +256,7 @@ net.Server.prototype.listen = function (...args) {
   assert.match(error.stderr, /the bridge has no command socket/);
   const url = /^bridge: (\S+)/m.exec(error.stderr)[1];
   await assert.rejects(fetch(url), "the bridge is stopped");
-  assert.ok(!existsSync(join(tmp, `map-pane-browser-${ownerId()}`)), "nothing recorded");
+  assert.ok(!existsSync(join(tmp, `map-pane-${ownerId()}`, "browser.json")), "nothing recorded");
 });
 
 test("the launcher drops a registry file only when its pipe is gone", { timeout: 60000, skip: !IS_WINDOWS && "Windows only" }, async (t) => {

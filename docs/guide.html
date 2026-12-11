@@ -303,6 +303,7 @@ mappane/bin/map-pane           # run in the current terminal</code></pre>
     <tr><td><code>map-service &lt;url&gt;</code></td><td>Adds a MapServer.</td></tr>
     <tr><td><code>feature-service &lt;url&gt;</code></td><td>Adds a FeatureServer. A root URL adds all layers. A numbered URL adds one layer.</td></tr>
     <tr><td><code>geojson &lt;url&gt;</code></td><td>Adds GeoJSON from a URL.</td></tr>
+    <tr><td><code>parquet &lt;url&gt;</code></td><td>Adds GeoParquet from a URL. The map reads a file without <code>crs</code> as WGS84.</td></tr>
     <tr><td><code>geopackage &lt;url&gt; [table]</code></td><td>Adds the vector tables of a GeoPackage, one layer for each table.</td></tr>
     <tr><td class="wrap"><code>graphics &lt;file | - | JSON&gt; [--title &lt;name&gt;] [--renderer &lt;JSON&gt;] [--labels &lt;JSON&gt;]</code></td><td>Adds GeoJSON from a file, standard input or inline JSON.</td></tr>
     <tr><td><code>remove &lt;layer-id | title&gt;</code></td><td>Removes one layer. The other layers and the basemap stay.</td></tr>
@@ -642,7 +643,7 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
   <tbody>
     <tr><td><code>GET /</code> and the page files</td><td>page</td><td>The page files, read one time at start. No other path is served.</td></tr>
     <tr><td><code>GET /api/start</code></td><td>page</td><td>The start view from the <code>MAP_PANE_*</code> variables.</td></tr>
-    <tr><td><code>GET /api/info</code></td><td>CLI, launcher</td><td><code>{url, pid, socket}</code></td></tr>
+    <tr><td><code>GET /api/info</code></td><td>CLI, launcher</td><td><code>{url, page, pid, socket}</code>. Over TCP, <code>socket</code> is <code>null</code> and there is no <code>page</code>.</td></tr>
     <tr><td><code>GET /events</code></td><td>page</td><td>Server-sent events: the page version, then <code>reset</code>, the log and the last view for a new page, then live commands. Ids are <code>&lt;epoch&gt;:&lt;n&gt;</code>, so a page that connects again gets only what it missed.</td></tr>
     <tr><td><code>POST /cmd {op, args}</code></td><td>CLI</td><td>Sends a command to each page (<code>save_webmap</code>: one page only). The first <code>ok</code> answer is the result. An error is the result only when each page failed. <code>503 noPage</code> when no page is open.</td></tr>
     <tr><td><code>POST /ack</code>, <code>POST /state</code></td><td>page</td><td>The answer to a command, or a manual change, with the map state of the page. After a clear, earlier commands can still answer, and the bridge discards their snapshots.</td></tr>
@@ -677,13 +678,14 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
 <ul>
   <li>TCP accepts only <code>Host: 127.0.0.1:&lt;bound port&gt;</code>. This stops DNS rebinding.</li>
   <li>TCP refuses a foreign <code>Origin</code> and a cross-site <code>Sec-Fetch-Site</code>. This stops a cross-site POST. The page files stay open, so a link to the map still works.</li>
-  <li>When <code>MAP_PANE_TOKEN</code> is set, the TCP control endpoints <code>/cmd</code> and <code>/clear</code> need the header <code>x-map-pane-token</code>.</li>
+  <li>Over TCP, every route needs the bridge key, except the page files, <code>/api/start</code>, <code>/api/info</code> and <code>/files</code>. Send the key as <code>?k=</code> or in the header <code>x-map-pane-token</code>. The page URL that the launcher opens has the key.</li>
+  <li>The key is <code>MAP_PANE_TOKEN</code>. If you do not set it, the bridge makes a random key.</li>
   <li>The Unix socket skips these checks. Only its owner can connect (mode 0600).</li>
   <li>File URLs use random UUID keys. The bridge serves only files that a command gave.</li>
   <li>The <code>login</code> token stays in page and bridge memory. It is not in the log or on the disk.</li>
 </ul>
 <div class="warn"><span class="label">Warning</span>
-<p>map-pane is for a computer with one user. <code>GET /events</code>, <code>/state</code> and <code>/files</code> need no token, because browsers cannot send one. A different local user can read the map and its files over TCP. After a <code>login</code>, a new <code>/events</code> connection also gets the token.</p></div>
+<p>The page URL has the bridge key. The browser keeps the URL in its history. Do not share the page URL. A person with the URL can read the map and the <code>login</code> token.</p></div>
 
 <!-- 17 -->
 <h2 id="options"><span class="n">17</span>Environment variables</h2>
@@ -704,7 +706,7 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
     <tr><td><code>MAP_PANE_REDIRECT_URI</code></td><td><code>http://127.0.0.1:8766/</code></td><td><code>login</code></td><td>OAuth redirect URI. Register it on the client ID.</td></tr>
     <tr><td><code>MAP_PANE_OPEN</code></td><td>on</td><td><code>login</code></td><td><code>0</code> stops <code>login</code> from opening the browser.</td></tr>
     <tr><td><code>MAP_PANE_TIMEOUT_MS</code></td><td><code>15000</code></td><td>bridge</td><td>Command timeout. Adding data waits 60 s.</td></tr>
-    <tr><td><code>MAP_PANE_TOKEN</code></td><td>none</td><td>bridge</td><td>When set, the TCP control endpoints need it in <code>x-map-pane-token</code>.</td></tr>
+    <tr><td><code>MAP_PANE_TOKEN</code></td><td>random</td><td>bridge</td><td>The bridge key. TCP callers send it as <code>?k=</code> or in <code>x-map-pane-token</code>.</td></tr>
   </tbody>
 </table></div>
 <p><code>--split</code> sends <code>CHROME</code>, <code>MAP_PANE_DPR</code> and the four start-view variables to the new split.</p>

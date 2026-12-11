@@ -8,10 +8,11 @@ import { createServer, request } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { serverReady } from '../test/helpers/server-url.mjs'
 
 let PORT
-const SERVER = new URL('./server.mjs', import.meta.url).pathname
+const SERVER = fileURLToPath(new URL('./server.mjs', import.meta.url)) // pathname is /C:/... on Windows
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 let bridge
 
@@ -55,8 +56,9 @@ function page({ port = PORT, lastEventId, answer = () => ({ ok: true, result: {}
   let connected
   const ready = new Promise(resolve => { connected = resolve })
   const headers = { host: `127.0.0.1:${port}`, ...(lastEventId ? { 'last-event-id': lastEventId } : {}) }
-  const req = request({ host: '127.0.0.1', port, path: '/events', headers }, res => {
+  const req = request({ host: '127.0.0.1', port, path: '/events?k=test-token', headers }, res => {
     connected()
+    res.on('error', () => {})
     let buffer = ''
     res.on('data', chunk => {
       buffer += chunk
@@ -75,6 +77,8 @@ function page({ port = PORT, lastEventId, answer = () => ({ ok: true, result: {}
       }
     })
   })
+  // A test may stop its bridge before its pages: Windows then resets the open stream (POSIX closes it).
+  req.on('error', () => {})
   req.end()
   const until = async check => {
     for (let i = 0; i < 200 && !check(); i++) await sleep(10)
@@ -105,13 +109,23 @@ test('a foreign Host (DNS rebinding) or Origin (other web page) is refused', asy
   assert.equal((await call('GET', '/state', { headers: { origin: `http://127.0.0.1:${PORT}` } })).status, 200)
 })
 
-test('control endpoints need the token when MAP_PANE_TOKEN is set; pages need none', async () => {
-  for (const path of ['/cmd', '/clear']) {
-    const res = await call('POST', path, { body: {}, headers: { 'x-map-pane-token': 'wrong' } })
-    assert.equal(res.status, 403, path)
-    assert.match(JSON.parse(res.text).error, /wrong bridge token/)
+test('over TCP every route but the page files, /api/start, /api/info and /files needs the bridge key', async () => {
+  // /events carries the login token and /cmd runs code: another local account must not reach them.
+  for (const [method, path] of [['POST', '/cmd'], ['POST', '/clear'], ['GET', '/events'], ['GET', '/state'], ['POST', '/state'], ['POST', '/ack'], ['POST', '/cmd?k=wrong']]) {
+    for (const token of ['', 'wrong', 'test-tokeN']) {
+      const res = await call(method, path, { body: method === 'POST' ? {} : undefined, headers: { 'x-map-pane-token': token } })
+      assert.equal(res.status, 403, `${method} ${path} with "${token}"`)
+      assert.match(JSON.parse(res.text).error, new RegExp(`wrong bridge token .* at http://127\\.0\\.0\\.1:${PORT}/`))
+    }
   }
-  assert.equal((await call('GET', '/state', { headers: { 'x-map-pane-token': '' } })).status, 200)
+  // The page sends it as ?k= (EventSource cannot send headers); callers may use the header.
+  assert.equal((await call('GET', '/state?k=test-token', { headers: { 'x-map-pane-token': '' } })).status, 200)
+  assert.equal((await call('GET', '/state')).status, 200)
+  for (const path of ['/', '/app.js', '/api/start', '/api/info']) {
+    assert.equal((await call('GET', path, { headers: { 'x-map-pane-token': '' } })).status, 200, path)
+  }
+  const info = JSON.parse((await call('GET', '/api/info', { headers: { 'x-map-pane-token': '' } })).text)
+  assert.equal(info.page, undefined, 'TCP callers do not learn the page URL')
 })
 
 test('a local path is refused when it is no file, and served under a random URL with HEAD and ranges', async () => {
@@ -142,6 +156,11 @@ test('a local path is refused when it is no file, and served under a random URL 
   assert.equal(headRange.text, '')
   assert.equal((await call('GET', url, { headers: { range: 'bytes=2-4' } })).text, '234')
   assert.equal((await call('GET', url, { headers: { range: 'bytes=20-' } })).status, 416)
+  // Deleted after it was registered: a plain 404 that does not name the local path.
+  rmSync(path)
+  const gone = await call('GET', url)
+  assert.equal(gone.status, 404)
+  assert.doesNotMatch(gone.text, /data\.parquet|bridge-/)
   tab.close()
 })
 
@@ -162,7 +181,7 @@ test('each page connect gets the version stamped on the served page, so a page w
   const version = /const PAGE_VERSION = '([0-9a-f]{12})'/.exec(html)?.[1]
   assert.ok(version, 'the page carries a 12-hex version')
   const stream = await new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port: PORT, path: '/events', headers: { host: `127.0.0.1:${PORT}` } }, res => {
+    const req = request({ host: '127.0.0.1', port: PORT, path: '/events?k=test-token', headers: { host: `127.0.0.1:${PORT}` } }, res => {
       let text = ''
       res.on('data', chunk => {
         text += chunk

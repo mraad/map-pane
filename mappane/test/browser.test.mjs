@@ -20,14 +20,14 @@ test("--browser starts a detached bridge once, opens its page, and --close stops
   }
   const env = { ...process.env, TMPDIR: tmp, PATH: `${tmp}:${process.env.PATH}` };
   const launch = (flag) => run(LAUNCHER, [flag], { env });
-  const state = join(tmp, `map-pane-browser-${process.getuid()}`);
+  const state = join(tmp, `map-pane-${process.getuid()}`, "browser.json");
   t.after(() => {
     if (existsSync(state)) { try { const { pid } = JSON.parse(readFileSync(state, "utf8")); if (pid > 1) process.kill(pid); } catch {} }
     rmSync(tmp, { recursive: true, force: true });
   });
 
   const first = JSON.parse((await launch("--browser")).stdout);
-  assert.match(first.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+  assert.match(first.url, /^http:\/\/127\.0\.0\.1:\d+\/\?k=[0-9a-f]{32}$/);
   const { pid, log, socket } = JSON.parse(readFileSync(state, "utf8"));
   // The bridge outlives the launcher, and a second --browser reuses it.
   process.kill(pid, 0);
@@ -41,11 +41,9 @@ test("--browser starts a detached bridge once, opens its page, and --close stops
   assert.equal(JSON.parse(blocked.stdout).url, first.url);
   assert.match(blocked.stderr, /could not open a browser; open http/);
 
-  // The state file that bin/map-pane wrote up to 0.6.1 still closes its bridge.
-  writeFileSync(state, `${pid}\n${first.url}\n${log}\n`);
-  assert.equal(JSON.parse((await launch("--close")).stdout).closed, first.url);
+  assert.equal(JSON.parse((await launch("--close")).stdout).closed, new URL("/", first.url).href);
   await assert.rejects(request(socket, "/api/info"));
-  assert.ok(!existsSync(state));
+  assert.ok(!existsSync(state) && !existsSync(log), "the record and the bridge log are gone");
 
   // A bridge that lost its socket cannot be asked to stop: --close says so and keeps the record.
   await launch("--browser");

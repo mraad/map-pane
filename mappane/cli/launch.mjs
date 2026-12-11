@@ -8,16 +8,16 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { commandSocket, connect, request, socketDir } from "./command.mjs";
-import { IS_WINDOWS, openUrl, ownerId } from "./platform.mjs";
+import { connect, request, socketDir } from "./command.mjs";
+import { IS_WINDOWS, openUrl } from "./platform.mjs";
 
 const SERVER = fileURLToPath(new URL("../web/server.mjs", import.meta.url));
 const PANE = fileURLToPath(new URL("../pane/pane.mjs", import.meta.url));
-// Bridge started by --browser: {pid, url, log, socket} as JSON.
-const BROWSER_STATE = join(tmpdir(), `map-pane-browser-${ownerId()}`);
+// Bridge started by --browser: {pid, url, log, socket} as JSON. In the owner-only socket folder, not the shared
+// /tmp: --close deletes the log it names, so another user must not be able to write this record.
+const browserState = () => join(socketDir(), "browser.json");
 const START_TIMEOUT_MS = 15_000;
 const DISCOVERY_TIMEOUT_MS = 5_000;
 // Longer than one launcher can hold the lock: discovery (5 s), a start (17 s) and --close (10 s) are each bounded.
@@ -41,7 +41,7 @@ async function locked(fn) {
   } finally { db.close(); }
 }
 
-/** {url, pid, socket} of the running bridge (the one the CLI targets), or undefined. */
+/** {url, page, pid, socket} of the running bridge (the one the CLI targets), or undefined. page: the URL with its key. */
 const runningBridge = () => connect().info(AbortSignal.timeout(DISCOVERY_TIMEOUT_MS)).catch((error) => {
   if (error.noMap) return undefined;
   const [at, hint] = error.socket ? [` at ${error.socket}`, "; resume or stop the bridge whose pid the socket names, or delete the socket"] : ["", ""];
@@ -49,13 +49,13 @@ const runningBridge = () => connect().info(AbortSignal.timeout(DISCOVERY_TIMEOUT
 });
 
 /**
- * Start a bridge and wait for its `bridge: <url>` line, then for its `SOCKET <path>` line (the CLI's door; null if
+ * Start a bridge and wait for its `bridge: <url>` and `page: <url with key>` lines, then for its `SOCKET <path>` line (the CLI's door; null if
  * the bridge could not open one). detached: it outlives this launcher and the agent's shell; it must have a socket,
  * because --close has no other way to stop it.
  * stdio goes to a log file, which the launcher reads.
  */
 async function startBridge({ detached }) {
-  const log = join(tmpdir(), `map-pane-bridge-${process.pid}-${Date.now()}.log`);
+  const log = join(socketDir(), `bridge-${process.pid}-${Date.now()}.log`);
   const fd = openSync(log, "w");
   let exited = false;
   const child = spawn(process.execPath, [SERVER, String(process.env.PORT ?? 0)], {
@@ -73,13 +73,15 @@ async function startBridge({ detached }) {
   for (;;) {
     const output = readFileSync(log, "utf8");
     const url = /^bridge: (\S+)/m.exec(output)?.[1];
-    if (url) {
+    // Printed in the same turn as the bridge line.
+    const page = /^page: (\S+)/m.exec(output)?.[1];
+    if (url && page) {
       // The socket line follows the URL by a few milliseconds; "command socket:" is its failure line.
       for (let i = 0; i < 20 && !/^(SOCKET |command socket:)/m.test(readFileSync(log, "utf8")); i++) await sleep(100);
       const socket = /^SOCKET (.+)$/m.exec(readFileSync(log, "utf8"))?.[1] ?? null;
       if (detached && !socket) fail("map-pane: the bridge has no command socket");
       if (detached) child.unref();
-      return { child, url, log, socket };
+      return { child, url, page, log, socket };
     }
     if (/^BRIDGE down/m.test(output) || exited) fail("map-pane: bridge failed");
     if (Date.now() > deadline) fail("map-pane: bridge did not start in 15 s");
@@ -93,10 +95,11 @@ const stopBridge = (socket) => request(socket, "/shutdown", {}, AbortSignal.time
 async function browser() {
   const info = await locked(async () => {
     const running = await runningBridge();
-    if (running) return running;
-    const { child, url, log, socket } = await startBridge({ detached: true });
-    writeFileSync(BROWSER_STATE, JSON.stringify({ pid: child.pid, url, log, socket }));
-    return { url };
+    // A bridge from before 0.6.5 has no key and no page URL.
+    if (running) return { url: running.page ?? running.url };
+    const { child, url, page, log, socket } = await startBridge({ detached: true });
+    writeFileSync(browserState(), JSON.stringify({ pid: child.pid, url, log, socket }));
+    return { url: page };
   });
   // A sandbox can block opening a browser; the map still runs at the URL.
   // MAP_PANE_OPEN=0 skips the opener, as it does for login.
@@ -104,17 +107,10 @@ async function browser() {
   console.log(JSON.stringify({ url: info.url }));
 }
 
-function readState() {
-  const text = readFileSync(BROWSER_STATE, "utf8");
-  if (text.startsWith("{")) return JSON.parse(text);
-  // bin/map-pane up to 0.6.1 wrote three lines.
-  const [pid, url, log] = text.split("\n");
-  return { pid, url, log, socket: commandSocket(pid) };
-}
-
 async function close() {
-  if (!existsSync(BROWSER_STATE)) throw new Error("map-pane: no map was opened with --browser");
-  const { pid, url, log, socket } = readState();
+  const state = browserState();
+  if (!existsSync(state)) throw new Error("map-pane: no map was opened with --browser");
+  const { pid, url, log, socket } = JSON.parse(readFileSync(state, "utf8"));
   // Only our bridge answers on our pipe, so a reused pid can never be stopped by mistake.
   if (socket) await stopBridge(socket);
   // Wait for it to go. Ask its TCP port: a bridge can run without its socket, and another bridge can reuse the port.
@@ -125,7 +121,7 @@ async function close() {
     if (signal.aborted) throw new Error(`map-pane: cannot confirm that the bridge at ${url} stopped; check process ${pid}`);
     await sleep(100);
   }
-  rmSync(BROWSER_STATE, { force: true });
+  rmSync(state, { force: true });
   rmSync(log, { force: true });
   // shortcut: a browser tab cannot be closed from here; it stays open and shows that the connection is lost.
   console.log(JSON.stringify({ closed: url }));
@@ -143,15 +139,17 @@ async function pane() {
     const running = await runningBridge();
     // Only now: until here a signal leaves nothing behind, so it may end a launcher that waits for the lock or for a bridge.
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, end);
-    if (running) return { url: running.url };
+    if (running) return { url: running.page ?? running.url };
     // Ctrl-C in the terminal reaches the bridge too: that is an end, not a failed start.
     const started = await startBridge({ detached: false }).catch((error) => { if (!ended) throw error; });
-    return { url: started?.url, started };
+    return { url: started?.page, started };
   });
   let code = 0;
   if (!ended) {
     // embedded: the page hides its connection badge inside a pane.
-    child = spawn(process.execPath, [PANE, `${url}?embedded=1`], { stdio: "inherit" });
+    const embedded = new URL(url);
+    embedded.searchParams.set("embedded", "1");
+    child = spawn(process.execPath, [PANE, embedded.href], { stdio: "inherit" });
     code = await new Promise((done) => child.on("exit", (status) => done(status ?? 1)));
   }
   if (started) {

@@ -38,8 +38,9 @@ Suites: `mappane/web/server.test.mjs` (bridge over TCP, OS-assigned ports), `map
 ## Rules that are easy to break
 
 - The bridge serves only the files in `PAGE_FILES` (`server.mjs`); a new page file must be added there.
-- Bridge TCP: only `Host: 127.0.0.1:<bound port>`, no foreign `Origin`, no cross-site `Sec-Fetch-Site`; control endpoints need `x-map-pane-token`
-  when `MAP_PANE_TOKEN` is set. The socket skips both (mode 0600). Keep all three.
+- Bridge TCP: only `Host: 127.0.0.1:<bound port>`, no foreign `Origin`, no cross-site `Sec-Fetch-Site`; every route but the page files,
+  `/api/start`, `/api/info` and `/files` needs the bridge key (`?k=` or `x-map-pane-token`; `MAP_PANE_TOKEN`, else random), since `/events`
+  carries the login token and `/cmd` runs code. The page URL (`page:` stdout line, socket `/api/info`) carries it. The socket skips all (mode 0600). Keep them all.
 - `login` is excluded from the command log (`UNLOGGED_OPS` in `server.mjs`). The last successful login lives in bridge memory (`lastLogin`) and is replayed first to each new page. Log new ops that change the map. Add ops that only read or move the view to `UNLOGGED_OPS`.
 - `run_js` (`ops.run_js` in `app.js`, CLI `js`): logged unless `readOnly: true`; the page deadline (60 s at most, counted from the command's arrival, not from its turn in the queue) must stay under the bridge's `TIMEOUT_MS.run_js`; a `run_js` that timed out at the bridge is dropped from the log (it froze its page). The e2e suite runs every `js` code block of `docs/run-js.md` in order (a first line `// readOnly` marks a read-only one) and checks the count: keep the blocks runnable. Keep `docs/run-js.md` and the skill's "Run JavaScript" section in step.
 - The bridge names logged layers (`L<n>`); every op that adds layers must use the `layerId` it gets.

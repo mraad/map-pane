@@ -21,15 +21,15 @@ agent (skill) or shell ── bin/map-command (cli/command.mjs) ──socket─�
 |---|---|---|
 | `GET /`, `/app.js`, `/map-commands.js`, `/commands.js`, `/geojson.js` | page | The page files, read once at start. No other path is served. |
 | `GET /api/start` | page | The start view from `MAP_PANE_*` (`startView` in `web/commands.js`). |
-| `GET /api/info` | CLI, launcher | `{url, pid, socket}`. `socket` is `null` over TCP. |
+| `GET /api/info` | CLI, launcher | `{url, page, pid, socket}`. Over TCP `socket` is `null` and `page` (the URL with the bridge key) is left out. |
 | `GET /events` | page | SSE: `event: version`, then `reset` + log replay + last view for a new page, then live commands. Ids are `<epoch>:<n>:<login id>`; a reconnecting page gets the last login if its id is newer. |
 | `POST /cmd {op, args}` | CLI | Sends a command to every page, except `save_webmap`, which runs on one page only. The first `ok` ack answers. An error answers only when every connected target page failed. A page that connected later replayed a logged command and never answers it, so it holds the command until the timeout. A failed logged command leaves the log, except when a page already replayed it. `503 noPage` when no page is open at intake or after preparation. A command discarded before dispatch is never logged. |
 | `POST /ack`, `POST /state` | page | A command's answer (with the `tab` id the command carried), or a manual change, with the page's map state. After a clear, earlier commands can still answer, and their snapshots are discarded. |
 | `POST /shutdown` | CLI, launcher | Stops the bridge and deletes its data folder. Socket or pipe only; TCP gets 403. `--close` uses it (Windows has no SIGTERM). |
 | `POST /clear` | CLI | Empties the log, takes a new epoch, sends `reset` to every page, deletes inline GeoJSON files. |
-| `GET/HEAD /files/<uuid>/<name>` | page | A local file registered by a `path` arg. Range support for GeoParquet. HEAD returns headers without reading the file body. |
+| `GET/HEAD /files/<uuid>/<name>` | page | A local file registered by a `path` arg. Range support for GeoParquet. HEAD returns headers without reading the file body. A file deleted after it was registered answers 404. |
 
-Stdout lines that the launcher and tests read: `bridge: <url>`, `SOCKET <path>`, `BRIDGE down <why>`.
+Stdout lines that the launcher and tests read: `bridge: <url>`, `page: <url>?k=<key>`, `SOCKET <path>`, `BRIDGE down <why>`.
 
 ## Ops
 
@@ -54,8 +54,8 @@ A screenshot's data URL is written to a PNG in the data folder; the answer holds
 ## Security
 
 - TCP accepts only `Host: 127.0.0.1:<bound port>`, no foreign `Origin` (DNS rebinding, cross-site POST) and no `Sec-Fetch-Site` other than `same-origin` or `none`, except for the page files (an `<img>` or `<iframe>` on another site sends no `Origin`, and would otherwise count as a map page that never answers; a link to the map must still open).
-- TCP control endpoints (`/cmd`, `/clear`) need `x-map-pane-token` when the bridge has `MAP_PANE_TOKEN` (optional).
-- The Unix socket skips both checks: only its owner can connect (mode 0600).
+- Over TCP every route except the page files, `/api/start`, `/api/info` and `/files/<uuid>` needs the bridge key, as `?k=` (the page sends it from its own URL; `EventSource` cannot send headers) or `x-map-pane-token`. `/events` carries the login token and `/cmd` runs code, so another local account must not reach them. The key is `MAP_PANE_TOKEN`, else 16 random bytes. `/files/<uuid>` stays open: its random name is learned only through a keyed route.
+- The Unix socket skips all these checks: only its owner can connect (mode 0600).
 - File URLs use random UUID keys. Only files registered by a command are served.
 - The `login` token stays in page and bridge memory, never in the log or on disk. The bridge replays the last successful login to each new page and to reconnecting pages that missed it, so a logged basemap style or portal layer replays. A replayed login whose token expires within 2 minutes is renewed by the page (refresh token) before the log runs. Login fails if the token has expired and renewal fails. A scheduled renewal that fails (network down after sleep) is tried again every 60 s. Portal item lookups use the signed-in portal.
 - `login --arcctl` reads arcctl's `config.json` (owner-only, else refused) and never writes it. It renews an expiring token in memory, sends the token only to the session's own portal (a different `--portal-url` is refused) and in form bodies only, and asks `community/self` for the user name. It shares arcctl's refresh token: ArcGIS does not rotate it unless asked, and arcctl does not ask. map-pane never gives a token to arcctl.
@@ -81,7 +81,7 @@ A page with another version reloads itself, so an open page never runs old code 
 
 - `--close` closes tabs only in Google Chrome (macOS, `bin/map-pane`). On Windows it stops the bridge; the tab stays open.
 - Windows: no `--split`, and the pane (Kitty graphics) is untested; a hard-killed bridge leaves a stale `command-<pid>.pipe` that the CLI deletes when its pipe is gone. The CLI does not check who owns the pipe: on a shared machine another user could reuse the name a killed bridge left.
-- The bridge serves `/events`, `/state` and `/files` to any local user (single-user machine).
+- The page URL holds the bridge key, so it is in the browser's history. Another local user who can read your browser profile can use it.
 - The log only grows.
 - GeoPackage tables go into the log as inline data.
 - GeoPackage: vector simple features only.

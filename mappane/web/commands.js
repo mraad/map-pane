@@ -12,6 +12,7 @@ login [--arcctl] [--portal-url <url>] [--client-id <id>] [--redirect-uri <uri>]
 map-service <url>
 feature-service <url>
 geojson <url>
+parquet <url>
 geopackage <url> [table]
 graphics <GeoJSON> [--title <name>] [--renderer <JSON>] [--labels <JSON>]
 save-webmap <title>
@@ -67,6 +68,8 @@ export function httpUrl(value) {
   }
   return url.href;
 }
+// A portal's root URL with no trailing slash: every place that builds or compares portal URLs uses this one form.
+export const portalRoot = (value) => httpUrl(value).replace(/\/+$/, "");
 
 // Start view from MAP_PANE_BASEMAP, MAP_PANE_EXTENT, MAP_PANE_CENTER and MAP_PANE_ZOOM. Unset means the world on osm.
 export const WORLD = Object.freeze({ xmin: -180, ymin: -85, xmax: 180, ymax: 85 });
@@ -143,7 +146,7 @@ export function parseCommand(text) {
     }
     return { command, value };
   }
-  if (["map-service", "feature-service", "geojson"].includes(command) && value && !/\s/.test(value)) {
+  if (["map-service", "feature-service", "geojson", "parquet"].includes(command) && value && !/\s/.test(value)) {
     return { command, url: httpUrl(value) };
   }
   if (command === "geopackage" && value) {

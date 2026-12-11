@@ -15,7 +15,7 @@ import { serverReady } from "./helpers/server-url.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
 const tmp = mkdtempSync("/tmp/map-command-test-");
-let bridge, url, socket;
+let bridge, url, pageUrl, socket;
 
 // Starts on a free port; readiness means the command socket is listening.
 async function startBridge(env = {}, options = {}) {
@@ -27,7 +27,7 @@ async function startBridge(env = {}, options = {}) {
 
 before(async () => {
   bridge = await startBridge({ MAP_PANE_BASEMAP: "gray-vector", MAP_PANE_CENTER: "51.5,-0.12", MAP_PANE_ZOOM: "7" });
-  ({ url, socket } = bridge);
+  ({ url, page: pageUrl, socket } = bridge);
 });
 after(async () => {
   if (bridge?.exitCode === null) {
@@ -44,7 +44,7 @@ after(async () => {
 async function page(t) {
   const abort = new AbortController();
   t.after(() => abort.abort());
-  const response = await fetch(`${url}events`, { signal: abort.signal });
+  const response = await fetch(`${url}events?k=test-token`, { signal: abort.signal });
   assert.equal(response.status, 200);
   const reader = response.body.getReader();
   let text = "";
@@ -64,7 +64,7 @@ async function page(t) {
     }
   };
   const reply = async (message, result, error) => {
-    const res = await fetch(`${url}ack`, { method: "POST", headers: { "content-type": "application/json" },
+    const res = await fetch(`${url}ack?k=test-token`, { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify(error ? { id: message.id, tab: message.tab, ok: false, error } : { id: message.id, tab: message.tab, ok: true, result }) });
     assert.equal(res.status, 200);
   };
@@ -81,15 +81,30 @@ function cli(args, { env = {}, stdin } = {}) {
   return { proc, out: () => stdout, err: () => stderr, exited: once(proc, "exit").then(([code]) => code) };
 }
 
-test("the socket is owner-only and needs no token; TCP control needs MAP_PANE_TOKEN when set", async () => {
+test("the socket is owner-only and needs no key; TCP needs the bridge key, which only the socket tells", async () => {
   assert.equal(statSync(socket).mode & 0o777, 0o600);
   const info = await request(socket, "/api/info");
   assert.equal(info.url, url);
   assert.equal(info.socket, socket);
+  assert.equal(info.page, pageUrl, "the socket gives the page URL with its key");
   // PORT 0: the Host check uses the bound port.
-  assert.equal((await fetch(`${url}state`)).status, 200);
+  assert.equal((await fetch(`${url}state`)).status, 403, "no key over TCP");
+  assert.equal((await fetch(`${url}state?k=test-token`)).status, 200);
   const tcp = await fetch(`${url}clear`, { method: "POST", body: "{}" });
   assert.equal(tcp.status, 403, "no token over TCP");
+  // MAP_PANE_TOKEN unset: the key is random, and the printed page URL carries it.
+  const keyed = await startBridge({ MAP_PANE_TOKEN: "" });
+  try {
+    assert.match(keyed.key, /^[0-9a-f]{32}$/);
+    assert.equal((await fetch(`${keyed.url}events`)).status, 403, "/events carries the login token");
+    const events = await fetch(`${keyed.url}events?k=${keyed.key}`);
+    assert.equal(events.status, 200);
+    await events.body.cancel();
+  } finally {
+    const exited = once(keyed, "exit");
+    keyed.kill();
+    await exited;
+  }
   assert.match((await request(socket, "/cmd", { op: "extent" }).catch((e) => e)).message, /No map page is open/);
 });
 
@@ -99,7 +114,10 @@ test("the page is served as fixed files under one version; other paths are not",
   const app = await (await fetch(`${url}app.js`)).text();
   assert.match(app, /const PAGE_VERSION = '[0-9a-f]{12}'/);
   for (const file of ["map-commands.js", "commands.js", "geojson.js"]) assert.equal((await fetch(`${url}${file}`)).status, 200, file);
-  for (const path of ["server.mjs", "..%2fweb%2fserver.mjs", "..%2fcli%2fcommand.mjs"]) assert.equal((await fetch(`${url}${path}`)).status, 404, path);
+  for (const path of ["server.mjs", "..%2fweb%2fserver.mjs", "..%2fcli%2fcommand.mjs"]) {
+    assert.equal((await fetch(`${url}${path}`)).status, 403, `${path} without the key`);
+    assert.equal((await fetch(`${url}${path}?k=test-token`)).status, 404, path);
+  }
 });
 
 test("the bridge serves the start view from MAP_PANE_* variables and refuses bad ones at startup", async () => {
@@ -153,6 +171,7 @@ test("CLI verbs become bridge ops; results and page errors come back", { timeout
     [["basemap"], { op: "get_basemap", args: {} }],
     [["basemap", "list"], { op: "list_basemaps", args: {} }],
     [["feature-service", "https://example.com/FeatureServer"], { op: "add_layer", args: { type: "feature", url: "https://example.com/FeatureServer", zoomTo: false } }],
+    [["parquet", "https://example.com/cities.parquet"], { op: "add_layer", args: { type: "parquet", url: "https://example.com/cities.parquet", zoomTo: false } }],
     [["graphics", file, "--title", "Points"], { op: "graphics", args: { data, title: "Points" } }],
     [["graphics", "-", "--title", "Piped"], { op: "graphics", args: { data, title: "Piped" } }, JSON.stringify(data)],
     [["save-webmap", "My map"], { op: "save_webmap", args: { title: "My map" } }],
@@ -223,7 +242,7 @@ test("a GeoPackage URL reaches the page as decoded graphics layers and is logged
   await map.reply(message, { layers: [] });
   assert.equal(await run.exited, 0, run.err());
   // A page that connects later replays it with the same layer id.
-  const late = await fetch(`${url}events`);
+  const late = await fetch(`${url}events?k=test-token`);
   const reader = late.body.getReader();
   let text = "";
   while (!text.includes(`"layerId":"${message.layerId}"`)) text += new TextDecoder().decode((await reader.read()).value);
@@ -290,7 +309,7 @@ test("CLI login runs PKCE against the portal, hands the token to the page, never
   assert.equal(JSON.parse(run.out()).user, "u1");
   assert.doesNotMatch(run.out() + run.err(), /SECRET-TOKEN/);
   // Kept in bridge memory (not the log): a page that connects now is signed in by a login replay.
-  const late = await fetch(`${url}events`);
+  const late = await fetch(`${url}events?k=test-token`);
   const reader = late.body.getReader();
   let text = "";
   while (!text.includes('"op":"login"')) text += new TextDecoder().decode((await reader.read()).value);

@@ -7,15 +7,16 @@ import { serverReady, serverUrl } from "./helpers/server-url.mjs";
 test("server URL waits for a complete line across stdout chunks", async (t) => {
   const child = spawn(process.execPath, ["-e", `
     process.stdout.write('http://127.0.');
-    setTimeout(() => process.stdout.write('0.1:8765/\\nextra output\\n'), 50);
+    setTimeout(() => process.stdout.write('0.1:8765/\\npage: http://127.0.0.1:8765/?k=abc\\nextra output\\n'), 50);
   `]);
   t.after(() => child.kill());
-  assert.equal(await serverUrl(child), "http://127.0.0.1:8765/");
+  assert.equal(await serverUrl(child), "http://127.0.0.1:8765/?k=abc");
 });
 
 for (const [name, source, message, timeout] of [
   ["early exit", "console.error('port unavailable'); process.exitCode = 1", /exited.*1.*port unavailable/],
   ["invalid URL", "console.log('not a URL')", /invalid URL/],
+  ["page URL without its key", "console.log('bridge: http://127.0.0.1:8765/\\npage: http://127.0.0.1:8765/')", /invalid page URL/],
   ["missing URL", "setInterval(() => {}, 1000)", /timed out/, 100],
 ]) {
   test(`server startup reports ${name}`, async (t) => {
@@ -50,12 +51,13 @@ test("socket startup buffers URL and socket lines, and does not stop at TCP read
   let settled = false;
   ready.then(() => { settled = true; });
   child.stdout.emit("data", "bri");
-  child.stdout.emit("data", "dge: http://127.0.0.1:8765/\n");
+  child.stdout.emit("data", "dge: http://127.0.0.1:8765/\npage: http://127.0.0.1:8765/?k=a");
+  child.stdout.emit("data", "bc\n");
   await Promise.resolve();
   assert.equal(settled, false, "TCP readiness is not command readiness");
   child.stdout.emit("data", "SOCK");
   child.stdout.emit("data", "ET /tmp/a socket.sock\nextra output\n");
-  assert.deepEqual(await ready, { url: "http://127.0.0.1:8765/", socket: "/tmp/a socket.sock" });
+  assert.deepEqual(await ready, { url: "http://127.0.0.1:8765/", page: "http://127.0.0.1:8765/?k=abc", key: "abc", socket: "/tmp/a socket.sock" });
   assert.equal(child.kills, 0);
   released(child);
 });
@@ -63,7 +65,7 @@ test("socket startup buffers URL and socket lines, and does not stop at TCP read
 test("socket failure after the URL reports fragmented stderr and kills the child", async () => {
   const child = fakeChild();
   const ready = assert.rejects(serverReady(child, { socket: true }), /command socket failed: command socket: permission denied/);
-  child.stdout.emit("data", "bridge: http://127.0.0.1:8765/\n");
+  child.stdout.emit("data", "bridge: http://127.0.0.1:8765/\npage: http://127.0.0.1:8765/?k=abc\n");
   child.stderr.emit("data", "command soc");
   child.stderr.emit("data", "ket: permission denied\n");
   await ready;
@@ -100,7 +102,7 @@ for (const allowDown of [false, true]) {
 test("a missing socket times out even after TCP is ready", async () => {
   const child = fakeChild();
   const ready = assert.rejects(serverReady(child, { socket: true, timeout: 50 }), /command socket timed out/);
-  child.stdout.emit("data", "bridge: http://127.0.0.1:8765/\n");
+  child.stdout.emit("data", "bridge: http://127.0.0.1:8765/\npage: http://127.0.0.1:8765/?k=abc\n");
   await ready;
   assert.equal(child.kills, 1);
   released(child);

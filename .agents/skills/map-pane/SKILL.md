@@ -1,7 +1,7 @@
 ---
 name: map-pane
-description: Opens, controls and closes a live web map (Ghostty split or browser) through the map-pane CLI (mappane/bin/map-command). Use when the user wants to open a map, go_to a country, state, city, ZIP code, address or latitude/longitude, read the map extent, list or switch basemaps, sign in to an ArcGIS portal, load map service, feature service, GeoJSON or GeoPackage URLs, add GeoJSON with a title, renderer or labels, zoom to layers, remove or restyle a layer, clear the map, save a web map, take a screenshot of a running map, or run JavaScript in the map page (query features, statistics, computed renderers, popups, geometry operations).
-argument-hint: "open [browser] | close [browser] | extent | basemap [list | <id>] | go_to location <place> | go_to coordinate <lat> <lon> [zoom] | login [--arcctl] [--portal-url <url>] [--client-id <id>] [--redirect-uri <uri>] | map-service <url> | feature-service <url> | geojson <url> | geopackage <url> [table] | graphics <GeoJSON> [--title <name>] [--renderer <JSON>] [--labels <JSON>] | zoom [layer-id | title] | remove <layer-id | title> | reorder <layer-id | title> <top | bottom | index> | update-layer <layer-id | title> [--title <name>] [--renderer <JSON>] [--labels <JSON>] [--filter <SQL>] [--opacity <0-1>] [--visible true|false] | screenshot <file.png> | clear | save-webmap <title> | js <file.js | - | code> [--timeout <ms>] [--read-only]"
+description: Opens, controls and closes a live web map (Ghostty split or browser) through the map-pane CLI (mappane/bin/map-command). Use when the user wants to open a map, go_to a country, state, city, ZIP code, address or latitude/longitude, read the map extent, list or switch basemaps, sign in to an ArcGIS portal, load map service, feature service, GeoJSON, GeoParquet or GeoPackage URLs, add GeoJSON with a title, renderer or labels, zoom to layers, remove or restyle a layer, clear the map, save a web map, take a screenshot of a running map, or run JavaScript in the map page (query features, statistics, computed renderers, popups, geometry operations).
+argument-hint: "open [browser] | close [browser] | extent | basemap [list | <id>] | go_to location <place> | go_to coordinate <lat> <lon> [zoom] | login [--arcctl] [--portal-url <url>] [--client-id <id>] [--redirect-uri <uri>] | map-service <url> | feature-service <url> | geojson <url> | parquet <url> | geopackage <url> [table] | graphics <GeoJSON> [--title <name>] [--renderer <JSON>] [--labels <JSON>] | zoom [layer-id | title] | remove <layer-id | title> | reorder <layer-id | title> <top | bottom | index> | update-layer <layer-id | title> [--title <name>] [--renderer <JSON>] [--labels <JSON>] [--filter <SQL>] [--opacity <0-1>] [--visible true|false] | screenshot <file.png> | clear | save-webmap <title> | js <file.js | - | code> [--timeout <ms>] [--read-only]"
 ---
 
 # Map pane
@@ -57,7 +57,7 @@ longitude/latitude; overrides center and zoom). None set: the world on `osm`. A 
 The CLI targets the newest map bridge of the current user. If several maps run, identify the intended one
 and set its socket, `<Node tmpdir>/map-pane-<uid>/command-<server-pid>.sock`, on every command:
 `MAP_PANE_SOCKET=/absolute/path.sock scripts/map-command extent`. On Windows use the pipe name that
-`--info` prints as `socket`. `scripts/map-command --info` prints the page URL of the targeted map. Every page of one bridge shows the same map.
+`--info` prints as `socket`. `scripts/map-command --info` prints the targeted map's `page` URL; it carries the bridge key (`?k=`), and a page opened without it cannot connect. Every page of one bridge shows the same map.
 
 ## Commands
 
@@ -76,6 +76,7 @@ and set its socket, `<Node tmpdir>/map-pane-<uid>/command-<server-pid>.sock`, on
 | Load a map service | `scripts/map-command map-service URL` |
 | Load a feature service | `scripts/map-command feature-service URL` |
 | Load GeoJSON from a URL | `scripts/map-command geojson URL` |
+| Load GeoParquet from a URL | `scripts/map-command parquet URL` |
 | Load a GeoPackage, or one table | `scripts/map-command geopackage URL ['table name']` |
 | Add GeoJSON (file, `-` for stdin, or inline) | `scripts/map-command graphics ./f.geojson --title 'Name' [--renderer JSON] [--labels JSON]` |
 | Zoom to all layers, or one | `scripts/map-command zoom [LAYER_ID]` (id or title) |

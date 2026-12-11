@@ -95,7 +95,7 @@ All are optional, except `MAP_PANE_CLIENT_ID` for `login`.
 | `MAP_PANE_REDIRECT_URI` | `http://127.0.0.1:8766/` | `login` | OAuth redirect URI. It must be registered on the client ID. |
 | `MAP_PANE_OPEN` | on | `login` | `0` stops `login` from opening the browser on macOS. |
 | `MAP_PANE_TIMEOUT_MS` | `15000` | bridge | Command timeout. Adding data waits 60 s. |
-| `MAP_PANE_TOKEN` | none | bridge | When set, the TCP control endpoints (`/cmd`, `/clear`) need it in `x-map-pane-token`. The socket never does. |
+| `MAP_PANE_TOKEN` | random | bridge | The bridge key. Over TCP every route but the page files, `/api/start`, `/api/info` and `/files` needs it, as `?k=` or `x-map-pane-token`. The page URL that the launcher opens carries it; `map-command --info` prints that URL as `page`. The socket never needs it. |
 
 ## Test
 
