@@ -3,7 +3,7 @@
 // Needs network access and Chrome.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { serverUrl } from "./helpers/server-url.mjs";
+import { serverReady } from "./helpers/server-url.mjs";
 import http from "node:http";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -11,10 +11,10 @@ import { after, before, test } from "node:test";
 import { join } from "node:path";
 import { parseInput, toCdp } from "../pane/lib.mjs";
 import { openPage } from "../pane/pane.mjs";
-import { commandSocket, connect, toOp } from "../cli/command.mjs";
+import { connect, toOp } from "../cli/command.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
-let server, page, firstFrame;
+let server, socket, page, firstFrame;
 const acks = new Set();
 const LEGEND_SHOWN = "document.querySelector('arcgis-legend').checkVisibility()";
 
@@ -32,8 +32,10 @@ before(async (t) => {
   server = spawn(process.execPath, [join(ROOT, "web/server.mjs")], { env: {
     ...process.env, PORT: "0", MAP_PANE_BASEMAP: "osm", MAP_PANE_CENTER: "38.90,-77.03", MAP_PANE_ZOOM: "10", MAP_PANE_EXTENT: "",
   } });
-  const url = await serverUrl(server);
-  page = await openPage(`${url}#e2e`);
+  // The socket the bridge printed: on Windows a pipe with a random name, which no pid can predict.
+  const ready = await serverReady(server, { socket: true });
+  socket = ready.socket;
+  page = await openPage(`${ready.page}#e2e`);
   await page.send("Emulation.setDeviceMetricsOverride", { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
   page.on("Page.screencastFrame", ({ data, sessionId }) => {
     firstFrame ??= data;
@@ -99,7 +101,7 @@ test("a terminal click on the zoom-in button zooms the map in", async (t) => {
 
 // The CLI's path: a parsed command becomes a bridge op over the socket. Layer results carry layerId; tests read id.
 // A function: server starts in before().
-const bridge = () => connect({ socket: commandSocket(server.pid) });
+const bridge = () => connect({ socket });
 const command = async (input) => {
   const map = bridge();
   if (input.command === "clear") return { state: await map.clear() };
