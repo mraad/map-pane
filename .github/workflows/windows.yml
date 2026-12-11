@@ -10,8 +10,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      # The platform-neutral suites. The other suites drive bash scripts and Unix sockets.
-      - run: node --test --test-timeout=120000 --test-concurrency=1 mappane/test/launch.test.mjs mappane/test/lib.test.mjs mappane/test/commands.test.mjs mappane/test/server-url.test.mjs mappane/test/manifests.test.mjs
+      # The platform-neutral suites and the bridge (TCP). The other suites drive bash scripts and Unix sockets.
+      - run: node --test --test-timeout=120000 --test-concurrency=1 mappane/test/launch.test.mjs mappane/test/lib.test.mjs mappane/test/commands.test.mjs mappane/test/server-url.test.mjs mappane/test/manifests.test.mjs mappane/web/server.test.mjs
       - name: cmd wrappers
         shell: cmd
         env:
