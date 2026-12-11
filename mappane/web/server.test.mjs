@@ -58,6 +58,7 @@ function page({ port = PORT, lastEventId, answer = () => ({ ok: true, result: {}
   const headers = { host: `127.0.0.1:${port}`, ...(lastEventId ? { 'last-event-id': lastEventId } : {}) }
   const req = request({ host: '127.0.0.1', port, path: '/events?k=test-token', headers }, res => {
     connected()
+    res.on('error', () => {})
     let buffer = ''
     res.on('data', chunk => {
       buffer += chunk
@@ -76,6 +77,8 @@ function page({ port = PORT, lastEventId, answer = () => ({ ok: true, result: {}
       }
     })
   })
+  // A test may stop its bridge before its pages: Windows then resets the open stream (POSIX closes it).
+  req.on('error', () => {})
   req.end()
   const until = async check => {
     for (let i = 0; i < 200 && !check(); i++) await sleep(10)
