@@ -8,10 +8,11 @@ import { createServer, request } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { serverReady } from '../test/helpers/server-url.mjs'
 
 let PORT
-const SERVER = new URL('./server.mjs', import.meta.url).pathname
+const SERVER = fileURLToPath(new URL('./server.mjs', import.meta.url)) // pathname is /C:/... on Windows
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 let bridge
 
