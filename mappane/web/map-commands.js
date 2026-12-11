@@ -1,4 +1,4 @@
-import { httpUrl, validateGoTo } from "./commands.js";
+import { portalRoot, validateGoTo } from "./commands.js";
 import { toGraphics } from "./geojson.js";
 
 
@@ -12,7 +12,7 @@ export async function login(IdentityManager, { portalUrl, clientId, token, expir
   if (![portalUrl, clientId, token, userId].every((v) => typeof v === "string" && v) || !Number.isFinite(expires)) {
     throw new Error("login needs portalUrl, clientId, token, expires and userId");
   }
-  const portal = httpUrl(portalUrl).replace(/\/+$/, "");
+  const portal = portalRoot(portalUrl);
   const server = `${portal}/sharing/rest`;
   const register = (token, expires) => IdentityManager.registerToken({ server, token, expires, userId, ssl: true });
   const renew = async () => {

@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { kittyFrame, parseInput, toCdp } from "./lib.mjs";
-import { chromePath, gpuFlags, keychainFlags } from "../cli/platform.mjs";
+import { chromePath, gpuFlags, IS_WINDOWS, keychainFlags } from "../cli/platform.mjs";
 
 const CHROME = chromePath();
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
@@ -37,13 +37,16 @@ export async function openPage(url, { signal, timeout = 15_000 } = {}) {
   const chrome = spawn(
     CHROME,
     ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, ...CHROME_FLAGS, "--hide-scrollbars", "about:blank"],
-    { stdio: ["ignore", "ignore", "pipe"] },
+    // TMPDIR inside the profile: Linux Chrome leaves org.chromium.Chromium.* temp files that a SIGKILL never removes.
+    // detached: its own process group, so close() can kill the helper processes too (POSIX only).
+    { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, TMPDIR: profile }, detached: !IS_WINDOWS },
   );
   let ws;
   const close = () => {
     ws?.close();
-    // SIGKILL: a graceful shutdown still writes to the profile while it is deleted
-    chrome.kill("SIGKILL");
+    // SIGKILL: a graceful shutdown still writes to the profile while it is deleted. The whole group: on Linux the
+    // helper processes outlive the main one and recreate the profile after it is deleted.
+    try { process.kill(-chrome.pid, "SIGKILL"); } catch { chrome.kill("SIGKILL"); }
     rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
   };
   let abort;

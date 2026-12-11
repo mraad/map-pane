@@ -68,6 +68,8 @@ export function httpUrl(value) {
   }
   return url.href;
 }
+// A portal's root URL with no trailing slash: every place that builds or compares portal URLs uses this one form.
+export const portalRoot = (value) => httpUrl(value).replace(/\/+$/, "");
 
 // Start view from MAP_PANE_BASEMAP, MAP_PANE_EXTENT, MAP_PANE_CENTER and MAP_PANE_ZOOM. Unset means the world on osm.
 export const WORLD = Object.freeze({ xmin: -180, ymin: -85, xmax: 180, ymax: 85 });

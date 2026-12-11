@@ -71,7 +71,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     assert.deepEqual(await launcher.exit, [0, null]);
     assert.throws(() => process.kill(bridge, 0), { code: "ESRCH" }, "the launcher waited for its bridge");
     await gone(t, chrome);
-    assert.deepEqual(readdirSync(launcher.tmp).filter((name) => name.startsWith("map-pane-bridge")), [], "no log left");
+    assert.deepEqual(readdirSync(join(launcher.tmp, `map-pane-${process.getuid()}`)).filter((name) => name.startsWith("bridge-")), [], "no log left");
   });
 }
 

@@ -1,0 +1,17 @@
+name: linux
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # Ubuntu 24.04 blocks the unprivileged user namespaces that Chrome's sandbox needs.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Every suite: bridge, CLI, GeoPackage, and the Chrome suites (the runner has Google Chrome).
+      # Opt-in portal tests and Windows-only tests skip themselves.
+      - run: npm test

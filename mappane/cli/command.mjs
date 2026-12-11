@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { text as readText } from "node:stream/consumers";
 import { createHash, randomBytes } from "node:crypto";
-import { BASEMAPS, HELP, httpUrl, parseCommand } from "../web/commands.js";
+import { BASEMAPS, HELP, parseCommand, portalRoot } from "../web/commands.js";
 import { IS_WINDOWS, openUrl, ownerId, windowsPipe } from "./platform.mjs";
 
 // An owner-only folder: on Linux tmpdir() is the shared /tmp, where another user could create a socket
@@ -131,7 +131,7 @@ const LOGIN_WAIT = 5 * 60_000;
 // Returns the token for the page; the CLI never prints it.
 async function signIn({ portalUrl, clientId, redirectUri }) {
   if (!clientId) throw new Error("login needs a client ID: pass --client-id or set MAP_PANE_CLIENT_ID");
-  const portal = httpUrl(portalUrl).replace(/\/+$/, "");
+  const portal = portalRoot(portalUrl);
   const redirect = new URL(redirectUri);
   if (redirect.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(redirect.hostname) || !redirect.port) {
     throw new Error("The redirect URI must be http://127.0.0.1:<port>/<path> or http://localhost:<port>/<path>");
@@ -192,9 +192,9 @@ export async function arcctlSession({ portalUrl } = {}) {
   if (!session?.token || !session.portal) throw new Error(`No arcctl session in ${file}. Run arcctl login first`);
   if (!session.refresh_token || !session.client_id) throw new Error("The arcctl session cannot renew (generateToken login?). Run arcctl login (OAuth) first");
   if (session.refresh_expires_at && Date.parse(session.refresh_expires_at) < Date.now()) throw new Error("The arcctl session has expired. Run arcctl login again");
-  const portal = httpUrl(session.portal).replace(/\/+$/, "");
+  const portal = portalRoot(session.portal);
   // Never send arcctl's token to a portal other than the one that issued it.
-  if (portalUrl && httpUrl(portalUrl).replace(/\/+$/, "") !== portal) throw new Error(`The arcctl session is for ${portal}, not ${portalUrl}`);
+  if (portalUrl && portalRoot(portalUrl) !== portal) throw new Error(`The arcctl session is for ${portal}, not ${portalUrl}`);
   const post = async (path, form) => {
     const response = await fetch(`${portal}/sharing/rest/${path}`, { method: "POST", body: new URLSearchParams({ ...form, f: "json" }) });
     const reply = await response.json().catch(() => ({}));
