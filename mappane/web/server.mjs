@@ -1,5 +1,5 @@
 // Bridge between the agents and the pages that show the map (Kitty pane, browser window, any tab).
-// Callers: bin/map-command over a private Unix socket (mode 0600), or TCP (with MAP_PANE_TOKEN when it is set).
+// Callers: bin/map-command over a private Unix socket (mode 0600), or TCP with the bridge key (below).
 // POST /cmd {op, args} -> waits for a page's answer. A local `path` (or inline GeoJSON `data`) is
 // served here under a random URL; only such files are served, never an arbitrary path.
 // Page: GET /events (SSE), POST /ack (a command's answer), POST /state (manual pan or layer change).
@@ -10,7 +10,7 @@
 // The log lives in memory: a new bridge starts with an empty map.
 import { createServer } from 'node:http'
 import { chmodSync, createReadStream, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { pipeline } from 'node:stream'
@@ -126,17 +126,21 @@ const snapshot = () => ({ ...state, isConnected: tabs.size > 0 })
 
 // Set once the port is bound (PORT 0 picks one).
 let HOST = `127.0.0.1:${PORT}`
-// shortcut: single-user machine. GET /events, /state and /files need no token (browsers cannot send one), so another
-// local user account could read the map and its served files over TCP; only the Unix socket is owner-only.
-// An optional secret: the Host/Origin guard stops web pages, not other local programs.
-// Set, it is required on the TCP control endpoints (/cmd, /clear). The Unix socket needs none:
-// only its owner can connect (mode 0600).
-const TOKEN = process.env.MAP_PANE_TOKEN
+// The bridge key: the Host/Origin guard stops web pages, not other local programs, and /events carries the login
+// token while /cmd runs code. Over TCP every route but the page's files, /api/start, /api/info and /files/<uuid>
+// (a random name learned only through a keyed route) needs it, as ?k= (the page URL carries it) or x-map-pane-token.
+// MAP_PANE_TOKEN sets it; otherwise it is random. The Unix socket needs none: only its owner can connect (mode 0600).
+const KEY = Buffer.from(process.env.MAP_PANE_TOKEN || randomBytes(16).toString('hex'))
+const isKey = value => {
+  const given = Buffer.from(String(value ?? ''))
+  return given.length === KEY.length && timingSafeEqual(given, KEY)
+}
+const OPEN = new Set(['/api/start', '/api/info'])
+const pageUrl = () => `http://${HOST}/?k=${encodeURIComponent(KEY.toString())}`
 // Windows: a random name that nobody can create first. The pipe's default access list is what keeps other users from writing.
 const SOCKET = commandSocket(process.pid, IS_WINDOWS ? randomBytes(12).toString('hex') : undefined)
 // Advertised (SOCKET line, /api/info) only once the socket listens: the CLI has no other way in.
 let socketReady = false
-const CONTROL = new Set(['/cmd', '/clear'])
 
 // Inline GeoJSON becomes a file in the data folder, so the log stays small and holds a path like any other.
 // A GeoPackage (URL or local path) becomes a graphics command with its tables decoded here.
@@ -164,7 +168,7 @@ async function prepare(cmd) {
 
 const noPage = res => json(res, 503, {
   ok: false, noPage: true,
-  error: `No map page is open. Run bin/map-pane --split, or open http://${HOST}/.`,
+  error: `No map page is open. Run bin/map-pane --split, or open ${pageUrl()}`,
   state: snapshot(),
 })
 
@@ -173,7 +177,9 @@ const handler = async (req, res) => {
     // A Unix socket request has no remote address: its caller is the socket's owner.
     const isSocket = !req.socket.remoteAddress
     // Any web page can reach 127.0.0.1: refuse a foreign Host (DNS rebinding) or Origin (cross-site POST).
-    const file = req.url.split('?')[0].slice(1) || 'index.html'
+    const url = new URL(`http://bridge${req.url}`) // a path, never another host (`//evil/x`)
+    const route = url.pathname
+    const file = route.slice(1) || 'index.html'
     const isPageFile = req.method === 'GET' && Object.hasOwn(PAGE, file)
     // An <img> or <iframe> on another site sends no Origin; browsers mark it with Sec-Fetch-Site (absent from the
     // curl and old browsers). The page files stay open to it: a link to the map on a web page must work.
@@ -182,20 +188,20 @@ const handler = async (req, res) => {
     if (!isSocket && (req.headers.host !== HOST || isForeign)) {
       return json(res, 403, { ok: false, error: `only http://${HOST}/ may call the bridge` })
     }
-    if (!isSocket && TOKEN && req.method === 'POST' && CONTROL.has(req.url) && req.headers['x-map-pane-token'] !== TOKEN) {
+    if (!isSocket && !isPageFile && !OPEN.has(route) && !route.startsWith('/files/') && !isKey(url.searchParams.get('k') ?? req.headers['x-map-pane-token'])) {
       return json(res, 403, {
         ok: false,
-        error: `wrong bridge token (x-map-pane-token) for the map bridge at http://${HOST}/`,
+        error: `wrong bridge token (?k= or x-map-pane-token) for the map bridge at http://${HOST}/; open the page URL it printed`,
       })
     }
     if (isPageFile) {
       res.writeHead(200, { 'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8' })
       return res.end(PAGE[file])
     }
-    if (req.method === 'GET' && req.url === '/api/start') return json(res, 200, START)
+    if (req.method === 'GET' && route === '/api/start') return json(res, 200, START)
     // bin/map-pane asks a running bridge where its page is. TCP callers do not learn the socket.
-    if (req.method === 'GET' && req.url === '/api/info') return json(res, 200, { url: `http://${HOST}/`, pid: process.pid, socket: isSocket && socketReady ? SOCKET : null })
-    if (req.method === 'GET' && req.url === '/events') {
+    if (req.method === 'GET' && route === '/api/info') return json(res, 200, { url: `http://${HOST}/`, pid: process.pid, socket: isSocket && socketReady ? SOCKET : null, ...(isSocket && { page: pageUrl() }) })
+    if (req.method === 'GET' && route === '/events') {
       res.writeHead(200, {
         'content-type': 'text/event-stream',
         'cache-control': 'no-cache',
@@ -237,9 +243,9 @@ const handler = async (req, res) => {
       })
       return
     }
-    if ((req.method === 'GET' || req.method === 'HEAD') && req.url.startsWith('/files/')) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && route.startsWith('/files/')) {
       // Parquet readers send HEAD for the size, then Range GETs for the footer and row groups.
-      const path = files.get(req.url.split('/')[2])
+      const path = files.get(route.split('/')[2])
       // A user's file can be deleted after it was registered: no error with its local path.
       const size = path && statSync(path, { throwIfNoEntry: false })?.size
       if (size === undefined) return json(res, 404, { ok: false, error: 'not found' })
@@ -258,24 +264,24 @@ const handler = async (req, res) => {
       // pipeline closes the file if the page cancels its request.
       return pipeline(createReadStream(path, range), res, () => {})
     }
-    if (req.method === 'GET' && req.url === '/state') return json(res, 200, snapshot())
-    if (req.method === 'POST' && req.url === '/state') {
+    if (req.method === 'GET' && route === '/state') return json(res, 200, snapshot())
+    if (req.method === 'POST' && route === '/state') {
       state = (await body(req)).state ?? state
       return json(res, 200, { ok: true })
     }
-    if (req.method === 'POST' && req.url === '/ack') {
+    if (req.method === 'POST' && route === '/ack') {
       const ack = await body(req)
       if (ack.state && ack.id > clearedThrough) state = ack.state
       pending.get(ack.id)?.(ack)
       return json(res, 200, { ok: true })
     }
     // Stops the bridge: Windows has no SIGTERM to send, and a pid kill would skip the cleanup. Socket or pipe only.
-    if (req.method === 'POST' && req.url === '/shutdown') {
+    if (req.method === 'POST' && route === '/shutdown') {
       if (!isSocket) return json(res, 403, { ok: false, error: 'shutdown needs the command socket' })
       res.on('finish', shutdown)
       return json(res, 200, { ok: true })
     }
-    if (req.method === 'POST' && req.url === '/clear') {
+    if (req.method === 'POST' && route === '/clear') {
       // Inline GeoJSON files belong to the cleared layers; screenshots in the same folder stay.
       for (const entry of log) forget(entry.args.path)
       log = []
@@ -286,7 +292,7 @@ const handler = async (req, res) => {
       for (const tab of tabs) sse(tab, { op: 'reset', replay: true }, false)
       return json(res, 200, { ok: true, state: snapshot() })
     }
-    if (req.method === 'POST' && req.url === '/cmd') {
+    if (req.method === 'POST' && route === '/cmd') {
       const cmd = await body(req)
       if (typeof cmd.op !== 'string') return json(res, 400, { ok: false, error: 'op missing' })
       if (!tabs.size) return noPage(res)
@@ -379,7 +385,7 @@ const server = createServer(handler)
 // The CLI's door: same handler, owner-only socket, removed on exit.
 const commands = createServer(handler)
 commands.on('error', err => console.error(`command socket: ${err.message}`))
-// Listens after the TCP port, so `bridge:` stays the first stdout line (the launcher and tests read it).
+// Listens after the TCP port, so `bridge:` and `page:` stay the first stdout lines (the launcher and tests read them).
 function listenSocket() {
   try {
     socketDir()
@@ -407,6 +413,7 @@ server.on('error', err => {
 if (START) server.listen(PORT, '127.0.0.1', () => {
   HOST = `127.0.0.1:${server.address().port}`
   console.log(`bridge: http://${HOST}/`)
+  console.log(`page: ${pageUrl()}`)
   listenSocket()
 })
 function shutdown() {

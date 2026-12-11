@@ -371,8 +371,10 @@ const ops = {
   },
 }
 
+// The bridge key from this page's URL: every bridge route but the page files needs it.
+const KEY = encodeURIComponent(new URLSearchParams(location.search).get('k') ?? '')
 const post = (path, body) =>
-  fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, state: snapshot() }) })
+  fetch(`${path}?k=${KEY}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, state: snapshot() }) })
 
 // One command at a time, in the order sent: a replay must rebuild the map exactly.
 let queue = Promise.resolve()
@@ -388,12 +390,12 @@ async function handle({ id, op, args, layerId, replay, tab, expiresAt }, at) {
   }
 }
 
-const events = new EventSource('/events')
+const events = new EventSource(`/events?k=${KEY}`)
 // The bridge serves a newer page after a restart: reload, or this page keeps running its old code.
 const PAGE_VERSION = '__PAGE_VERSION__'
 events.addEventListener('version', e => e.data !== PAGE_VERSION && location.reload())
 events.onopen = () => { badge.className = 'live'; badge.textContent = 'map: connected' }
-events.onerror = () => { badge.className = 'down'; badge.textContent = 'map: disconnected' }
+events.onerror = () => { badge.className = 'down'; badge.textContent = KEY ? 'map: disconnected' : 'map: open the page URL that map-pane printed' }
 // A failed /ack post (bridge restarting) must not stop the queue for every later command.
 // While commands run, the page reports nothing by itself: a half-done replay is not the map state.
 let busy = 0

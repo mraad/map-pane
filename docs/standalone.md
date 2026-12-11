@@ -54,6 +54,7 @@ If one answers, the pane shows that map. If the launcher finds no running bridge
 The launcher skips a socket that is gone or that drops the connection. If discovery fails in another way or takes more than five seconds, the launcher reports an error, names the socket, and exits.
 
 With `--browser`, the launcher opens the map page in the default browser and prints `{"url": ...}`.
+The URL ends in `?k=<key>`: the bridge key. A page without it cannot connect, so open that exact URL.
 If discovery finds no running bridge, the launcher starts one in the background. That bridge continues after the launcher stops.
 
 ## 3. Use the pane

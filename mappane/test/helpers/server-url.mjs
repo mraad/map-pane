@@ -1,7 +1,7 @@
 // Wait for complete startup lines, retaining diagnostics. Socket callers wait beyond the TCP URL.
 export function serverReady(child, { socket = false, allowDown = false, timeout = 5000 } = {}) {
   return new Promise((resolve, reject) => {
-    let buffer = "", stderr = "", url, settled = false;
+    let buffer = "", stderr = "", url, page, settled = false;
     const finish = (error, result) => {
       if (settled) return;
       settled = true;
@@ -28,9 +28,13 @@ export function serverReady(child, { socket = false, allowDown = false, timeout 
         if (!url) {
           url = line.replace(/^bridge: /, "");
           if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) return finish(new Error("Server printed an invalid URL"));
-          if (!socket) return finish(null, { url });
+        } else if (!page) {
+          // The page URL: the bridge URL with its key (?k=).
+          page = line.replace(/^page: /, "");
+          if (!page.startsWith(`${url}?k=`)) return finish(new Error("Server printed an invalid page URL"));
+          if (!socket) return finish(null, { url, page, key: new URL(page).searchParams.get("k") });
         } else if (line.startsWith("SOCKET ")) {
-          return finish(null, { url, socket: line.slice("SOCKET ".length) });
+          return finish(null, { url, page, key: new URL(page).searchParams.get("k"), socket: line.slice("SOCKET ".length) });
         }
       }
     };
@@ -50,4 +54,5 @@ export function serverReady(child, { socket = false, allowDown = false, timeout 
   });
 }
 
-export const serverUrl = (child, timeout = 5000) => serverReady(child, { timeout }).then(({ url }) => url);
+// The page URL (with its key): what a browser opens.
+export const serverUrl = (child, timeout = 5000) => serverReady(child, { timeout }).then(({ page }) => page);

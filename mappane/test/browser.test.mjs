@@ -27,7 +27,7 @@ test("--browser starts a detached bridge once, opens its page, and --close stops
   });
 
   const first = JSON.parse((await launch("--browser")).stdout);
-  assert.match(first.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+  assert.match(first.url, /^http:\/\/127\.0\.0\.1:\d+\/\?k=[0-9a-f]{32}$/);
   const { pid, log, socket } = JSON.parse(readFileSync(state, "utf8"));
   // The bridge outlives the launcher, and a second --browser reuses it.
   process.kill(pid, 0);
@@ -41,7 +41,7 @@ test("--browser starts a detached bridge once, opens its page, and --close stops
   assert.equal(JSON.parse(blocked.stdout).url, first.url);
   assert.match(blocked.stderr, /could not open a browser; open http/);
 
-  assert.equal(JSON.parse((await launch("--close")).stdout).closed, first.url);
+  assert.equal(JSON.parse((await launch("--close")).stdout).closed, new URL("/", first.url).href);
   await assert.rejects(request(socket, "/api/info"));
   assert.ok(!existsSync(state) && !existsSync(log), "the record and the bridge log are gone");
 

@@ -152,7 +152,7 @@ if (extent instanceof Error) {
   }
   if (extent instanceof Error) throw extent      // report it; do not open more splits
 }
-const info = await map("--info")                 // { url, pid, socket }
+const info = await map("--info")                 // { url, page, pid, socket }
 ```
 
 Never run `map-pane` without `--split` or `--browser`: it takes over the terminal in raw mode.
@@ -265,7 +265,7 @@ It resolves the same value that `map-command` prints:
 
 | Command | Resolves |
 |---|---|
-| `--info` | `{ url, pid, socket }` |
+| `--info` | `{ url, page, pid, socket }`; `page` is the URL to open (it carries the bridge key) |
 | `clear` | the bridge state after the clear |
 | `basemap list` | the basemap lists; with no map, the built-in ids (and a note on stderr) |
 | `screenshot <file>` | `{ file, width, height }`; the PNG is copied to `file` |
@@ -291,7 +291,7 @@ A client of one map. It looks up the socket on every call, so it follows a map t
 | Method | Does |
 |---|---|
 | `command({ op, args })` | Sends one bridge op and resolves its `result`. Ops and their args: [architecture.md](architecture.md#ops); `toOp` shows how each CLI command maps to one. |
-| `info(signal?)` | `{ url, pid, socket }`; an `AbortSignal` bounds the wait. |
+| `info(signal?)` | `{ url, page, pid, socket }`; an `AbortSignal` bounds the wait. |
 | `clear()` | Clears the map; resolves the state. |
 
 ```js

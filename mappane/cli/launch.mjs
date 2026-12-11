@@ -41,7 +41,7 @@ async function locked(fn) {
   } finally { db.close(); }
 }
 
-/** {url, pid, socket} of the running bridge (the one the CLI targets), or undefined. */
+/** {url, page, pid, socket} of the running bridge (the one the CLI targets), or undefined. page: the URL with its key. */
 const runningBridge = () => connect().info(AbortSignal.timeout(DISCOVERY_TIMEOUT_MS)).catch((error) => {
   if (error.noMap) return undefined;
   const [at, hint] = error.socket ? [` at ${error.socket}`, "; resume or stop the bridge whose pid the socket names, or delete the socket"] : ["", ""];
@@ -49,7 +49,7 @@ const runningBridge = () => connect().info(AbortSignal.timeout(DISCOVERY_TIMEOUT
 });
 
 /**
- * Start a bridge and wait for its `bridge: <url>` line, then for its `SOCKET <path>` line (the CLI's door; null if
+ * Start a bridge and wait for its `bridge: <url>` and `page: <url with key>` lines, then for its `SOCKET <path>` line (the CLI's door; null if
  * the bridge could not open one). detached: it outlives this launcher and the agent's shell; it must have a socket,
  * because --close has no other way to stop it.
  * stdio goes to a log file, which the launcher reads.
@@ -73,13 +73,15 @@ async function startBridge({ detached }) {
   for (;;) {
     const output = readFileSync(log, "utf8");
     const url = /^bridge: (\S+)/m.exec(output)?.[1];
-    if (url) {
+    // Printed in the same turn as the bridge line.
+    const page = /^page: (\S+)/m.exec(output)?.[1];
+    if (url && page) {
       // The socket line follows the URL by a few milliseconds; "command socket:" is its failure line.
       for (let i = 0; i < 20 && !/^(SOCKET |command socket:)/m.test(readFileSync(log, "utf8")); i++) await sleep(100);
       const socket = /^SOCKET (.+)$/m.exec(readFileSync(log, "utf8"))?.[1] ?? null;
       if (detached && !socket) fail("map-pane: the bridge has no command socket");
       if (detached) child.unref();
-      return { child, url, log, socket };
+      return { child, url, page, log, socket };
     }
     if (/^BRIDGE down/m.test(output) || exited) fail("map-pane: bridge failed");
     if (Date.now() > deadline) fail("map-pane: bridge did not start in 15 s");
@@ -93,10 +95,11 @@ const stopBridge = (socket) => request(socket, "/shutdown", {}, AbortSignal.time
 async function browser() {
   const info = await locked(async () => {
     const running = await runningBridge();
-    if (running) return running;
-    const { child, url, log, socket } = await startBridge({ detached: true });
+    // A bridge from before 0.6.5 has no key and no page URL.
+    if (running) return { url: running.page ?? running.url };
+    const { child, url, page, log, socket } = await startBridge({ detached: true });
     writeFileSync(browserState(), JSON.stringify({ pid: child.pid, url, log, socket }));
-    return { url };
+    return { url: page };
   });
   // A sandbox can block opening a browser; the map still runs at the URL.
   // MAP_PANE_OPEN=0 skips the opener, as it does for login.
@@ -136,15 +139,17 @@ async function pane() {
     const running = await runningBridge();
     // Only now: until here a signal leaves nothing behind, so it may end a launcher that waits for the lock or for a bridge.
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, end);
-    if (running) return { url: running.url };
+    if (running) return { url: running.page ?? running.url };
     // Ctrl-C in the terminal reaches the bridge too: that is an end, not a failed start.
     const started = await startBridge({ detached: false }).catch((error) => { if (!ended) throw error; });
-    return { url: started?.url, started };
+    return { url: started?.page, started };
   });
   let code = 0;
   if (!ended) {
     // embedded: the page hides its connection badge inside a pane.
-    child = spawn(process.execPath, [PANE, `${url}?embedded=1`], { stdio: "inherit" });
+    const embedded = new URL(url);
+    embedded.searchParams.set("embedded", "1");
+    child = spawn(process.execPath, [PANE, embedded.href], { stdio: "inherit" });
     code = await new Promise((done) => child.on("exit", (status) => done(status ?? 1)));
   }
   if (started) {
