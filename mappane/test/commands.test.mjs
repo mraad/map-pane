@@ -27,7 +27,7 @@ test("command parser accepts map operations and rejects invalid commands and URL
   assert.deepEqual(parseCommand("js return 1 +\n 2"), { command: "js", code: "return 1 +\n 2" });
   assert.equal(new Set([...BASEMAPS.legacy, ...BASEMAPS.styles]).size, BASEMAPS.legacy.length + BASEMAPS.styles.length);
   assert.ok(BASEMAPS.styles.every((id) => /^(arcgis|osm|open)\//.test(id)) && !BASEMAPS.legacy.some((id) => id.includes("/")));
-  for (const command of ["map-service", "feature-service", "geojson"]) {
+  for (const command of ["map-service", "feature-service", "geojson", "parquet"]) {
     assert.deepEqual(parseCommand(`${command} https://example.com/data`), { command, url: "https://example.com/data" });
   }
   assert.deepEqual(parseCommand("geopackage https://example.com/data.gpkg my table"), {

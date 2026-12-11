@@ -303,6 +303,7 @@ mappane/bin/map-pane           # run in the current terminal</code></pre>
     <tr><td><code>map-service &lt;url&gt;</code></td><td>Adds a MapServer.</td></tr>
     <tr><td><code>feature-service &lt;url&gt;</code></td><td>Adds a FeatureServer. A root URL adds all layers. A numbered URL adds one layer.</td></tr>
     <tr><td><code>geojson &lt;url&gt;</code></td><td>Adds GeoJSON from a URL.</td></tr>
+    <tr><td><code>parquet &lt;url&gt;</code></td><td>Adds GeoParquet from a URL. The map reads a file without <code>crs</code> as WGS84.</td></tr>
     <tr><td><code>geopackage &lt;url&gt; [table]</code></td><td>Adds the vector tables of a GeoPackage, one layer for each table.</td></tr>
     <tr><td class="wrap"><code>graphics &lt;file | - | JSON&gt; [--title &lt;name&gt;] [--renderer &lt;JSON&gt;] [--labels &lt;JSON&gt;]</code></td><td>Adds GeoJSON from a file, standard input or inline JSON.</td></tr>
     <tr><td><code>remove &lt;layer-id | title&gt;</code></td><td>Removes one layer. The other layers and the basemap stay.</td></tr>

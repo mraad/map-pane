@@ -109,7 +109,7 @@ test('control endpoints need the token when MAP_PANE_TOKEN is set; pages need no
   for (const path of ['/cmd', '/clear']) {
     const res = await call('POST', path, { body: {}, headers: { 'x-map-pane-token': 'wrong' } })
     assert.equal(res.status, 403, path)
-    assert.match(JSON.parse(res.text).error, /wrong bridge token/)
+    assert.match(JSON.parse(res.text).error, new RegExp(`wrong bridge token .* at http://127\\.0\\.0\\.1:${PORT}/`))
   }
   assert.equal((await call('GET', '/state', { headers: { 'x-map-pane-token': '' } })).status, 200)
 })
@@ -142,6 +142,11 @@ test('a local path is refused when it is no file, and served under a random URL 
   assert.equal(headRange.text, '')
   assert.equal((await call('GET', url, { headers: { range: 'bytes=2-4' } })).text, '234')
   assert.equal((await call('GET', url, { headers: { range: 'bytes=20-' } })).status, 416)
+  // Deleted after it was registered: a plain 404 that does not name the local path.
+  rmSync(path)
+  const gone = await call('GET', url)
+  assert.equal(gone.status, 404)
+  assert.doesNotMatch(gone.text, /data\.parquet|bridge-/)
   tab.close()
 })
 

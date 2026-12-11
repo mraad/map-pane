@@ -27,7 +27,7 @@ agent (skill) or shell ── bin/map-command (cli/command.mjs) ──socket─�
 | `POST /ack`, `POST /state` | page | A command's answer (with the `tab` id the command carried), or a manual change, with the page's map state. After a clear, earlier commands can still answer, and their snapshots are discarded. |
 | `POST /shutdown` | CLI, launcher | Stops the bridge and deletes its data folder. Socket or pipe only; TCP gets 403. `--close` uses it (Windows has no SIGTERM). |
 | `POST /clear` | CLI | Empties the log, takes a new epoch, sends `reset` to every page, deletes inline GeoJSON files. |
-| `GET/HEAD /files/<uuid>/<name>` | page | A local file registered by a `path` arg. Range support for GeoParquet. HEAD returns headers without reading the file body. |
+| `GET/HEAD /files/<uuid>/<name>` | page | A local file registered by a `path` arg. Range support for GeoParquet. HEAD returns headers without reading the file body. A file deleted after it was registered answers 404. |
 
 Stdout lines that the launcher and tests read: `bridge: <url>`, `SOCKET <path>`, `BRIDGE down <why>`.
 

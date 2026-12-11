@@ -28,6 +28,8 @@ const PAGE_FILES = ['index.html', 'app.js', 'map-commands.js', 'commands.js', 'g
 const SOURCES = Object.fromEntries(PAGE_FILES.map(name => [name, readFileSync(new URL(`./${name}`, import.meta.url), 'utf8')]))
 const PAGE_VERSION = createHash('sha256').update(PAGE_FILES.map(name => SOURCES[name]).join('\0')).digest('hex').slice(0, 12)
 const PAGE = { ...SOURCES, 'app.js': SOURCES['app.js'].replace('__PAGE_VERSION__', PAGE_VERSION) }
+// Inline GeoJSON and screenshots are written here; the folder goes when the bridge stops.
+const DATA = mkdtempSync(join(tmpdir(), 'map-pane-data-'))
 // Bad MAP_PANE_* start variables stop the bridge before it listens.
 let START
 try {
@@ -48,8 +50,6 @@ const DEFAULT_TIMEOUT_MS = msFromEnv('MAP_PANE_TIMEOUT_MS', 15000)
 // Ops that do not change what the map holds: never logged, never replayed. login is replayed from memory instead.
 const UNLOGGED_OPS = new Set(['go_to', 'screenshot', 'extent', 'zoom', 'login', 'save_webmap', 'get_basemap', 'list_basemaps'])
 
-// Inline GeoJSON and screenshots are written here; the folder goes when the bridge stops.
-const DATA = mkdtempSync(join(tmpdir(), 'map-pane-data-'))
 // shortcut: the log only grows (a removed layer stays as add + remove); compact it if replays get slow.
 // A new epoch on /clear: a page that reconnects with an id from the old log starts over.
 let epoch = randomUUID().slice(0, 8)
@@ -185,7 +185,7 @@ const handler = async (req, res) => {
     if (!isSocket && TOKEN && req.method === 'POST' && CONTROL.has(req.url) && req.headers['x-map-pane-token'] !== TOKEN) {
       return json(res, 403, {
         ok: false,
-        error: `wrong bridge token (x-map-pane-token) for the map bridge on port ${PORT}`,
+        error: `wrong bridge token (x-map-pane-token) for the map bridge at http://${HOST}/`,
       })
     }
     if (isPageFile) {
@@ -240,8 +240,9 @@ const handler = async (req, res) => {
     if ((req.method === 'GET' || req.method === 'HEAD') && req.url.startsWith('/files/')) {
       // Parquet readers send HEAD for the size, then Range GETs for the footer and row groups.
       const path = files.get(req.url.split('/')[2])
-      if (!path) return json(res, 404, { ok: false, error: 'not found' })
-      const size = statSync(path).size
+      // A user's file can be deleted after it was registered: no error with its local path.
+      const size = path && statSync(path, { throwIfNoEntry: false })?.size
+      if (size === undefined) return json(res, 404, { ok: false, error: 'not found' })
       const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
       let range
       if (m && (m[1] || m[2])) {

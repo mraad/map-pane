@@ -153,6 +153,7 @@ test("CLI verbs become bridge ops; results and page errors come back", { timeout
     [["basemap"], { op: "get_basemap", args: {} }],
     [["basemap", "list"], { op: "list_basemaps", args: {} }],
     [["feature-service", "https://example.com/FeatureServer"], { op: "add_layer", args: { type: "feature", url: "https://example.com/FeatureServer", zoomTo: false } }],
+    [["parquet", "https://example.com/cities.parquet"], { op: "add_layer", args: { type: "parquet", url: "https://example.com/cities.parquet", zoomTo: false } }],
     [["graphics", file, "--title", "Points"], { op: "graphics", args: { data, title: "Points" } }],
     [["graphics", "-", "--title", "Piped"], { op: "graphics", args: { data, title: "Piped" } }, JSON.stringify(data)],
     [["save-webmap", "My map"], { op: "save_webmap", args: { title: "My map" } }],

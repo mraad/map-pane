@@ -109,6 +109,7 @@ export function toOp(command) {
     case "map-service": return { op: "add_layer", args: { type: "map-image", url: input.url, zoomTo: false } };
     case "feature-service": return { op: "add_layer", args: { type: "feature", url: input.url, zoomTo: false } };
     case "geojson": return { op: "add_layer", args: { type: "geojson", url: input.url, zoomTo: false } };
+    case "parquet": return { op: "add_layer", args: { type: "parquet", url: input.url, zoomTo: false } };
     case "geopackage": return { op: "geopackage", args: input };
     case "graphics": return { op: "graphics", args: input };
     case "js": {
@@ -278,7 +279,7 @@ export async function run(argv, { stdin = process.stdin, socket } = {}) {
     if (!text || text === "-") text = await readText(stdin);
     else if (/\.m?js$/.test(text) && (!/\s/.test(text) || (await stat(text).catch(() => null))?.isFile())) text = await readFile(text, "utf8");
   }
-  // The page cannot write files: the CLI keeps the screenshot path and writes the PNG itself.
+  // The page cannot write files: the bridge writes the screenshot PNG, and the CLI copies it to `file`.
   // login flags configure the sign-in here; they are not sent to the page.
   const { file, ...command } = name === "--info" ? {} : { ...parseCommand(`${name} ${text}`), ...(name === "login" ? {} : options) };
   const map = connect({ socket });

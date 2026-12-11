@@ -105,6 +105,7 @@ Each command prints JSON. A failed command prints an error and exits with status
 | `map-service <url>` | Adds a MapServer. |
 | `feature-service <url>` | Adds a FeatureServer. A root URL adds all layers. A numbered URL adds one. |
 | `geojson <url>` | Adds GeoJSON from a URL. |
+| `parquet <url>` | Adds GeoParquet from a URL. The map reads a file without `crs` as WGS84. |
 | `geopackage <url> [table]` | Adds the vector tables of a GeoPackage, one layer each. |
 | `graphics <file \| - \| JSON> [--title <name>] [--renderer <file \| JSON>] [--labels <file \| JSON>]` | Adds GeoJSON from a file, standard input or inline JSON. |
 | `js <file.js \| - \| code> [--timeout <ms>] [--read-only]` | Runs JavaScript in the map page. Prints the returned `value` and the `console` lines. See [Run JavaScript](#run-javascript). |

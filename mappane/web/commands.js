@@ -12,6 +12,7 @@ login [--arcctl] [--portal-url <url>] [--client-id <id>] [--redirect-uri <uri>]
 map-service <url>
 feature-service <url>
 geojson <url>
+parquet <url>
 geopackage <url> [table]
 graphics <GeoJSON> [--title <name>] [--renderer <JSON>] [--labels <JSON>]
 save-webmap <title>
@@ -143,7 +144,7 @@ export function parseCommand(text) {
     }
     return { command, value };
   }
-  if (["map-service", "feature-service", "geojson"].includes(command) && value && !/\s/.test(value)) {
+  if (["map-service", "feature-service", "geojson", "parquet"].includes(command) && value && !/\s/.test(value)) {
     return { command, url: httpUrl(value) };
   }
   if (command === "geopackage" && value) {
