@@ -330,7 +330,7 @@ Each bridge can have many pages open (panes, browsers). All pages of one bridge 
 | Variable | Default | Meaning |
 |---|---|---|
 | `CHROME` | Chrome in `/Applications` on macOS, Chrome or Chromium in `/usr/bin` on Linux | Chrome binary. `chrome-headless-shell` also works. |
-| `MAP_PANE_DPR` | `2` | Terminal pixels for each CSS pixel. Use `1` on a display that is not Retina. |
+| `MAP_PANE_DPR` | `2` | Terminal pixels for each CSS pixel. Use `1` on a display that is not Retina, or the map shows at twice its size. |
 | `MAP_PANE_BASEMAP` | `osm` | Start basemap. A legacy id only. |
 | `MAP_PANE_CENTER` | none | Start center, `latitude,longitude` |
 | `MAP_PANE_ZOOM` | `3` | Start zoom, 0 to 23. Needs `MAP_PANE_CENTER`. |
@@ -357,7 +357,6 @@ The start-view variables apply only to a bridge that the launcher starts. A bad 
 
 ## 12. Known limits
 
-- Frames have CSS resolution. On a Retina display, map text is softer than in a browser.
 - Each frame is a full PNG. This is correct for a local terminal, not for a slow SSH connection.
 - The pane sends arrow keys, Enter, Backspace, Tab, Escape and printable text. It does not send function keys or Control and Alt combinations.
 - Headless Chrome draws no pointer. Ghostty shows its own pointer.

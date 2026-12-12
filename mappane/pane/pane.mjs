@@ -30,13 +30,15 @@ const CHROME_FLAGS = [
 ];
 
 // Start headless Chrome on a throwaway profile and open url. Returns a small CDP client.
-export async function openPage(url, { signal, timeout = 15_000 } = {}) {
+// scale: device pixels per CSS pixel. Screencast frames follow it only when Chrome starts with it:
+// Emulation.setDeviceMetricsOverride's deviceScaleFactor leaves them at CSS size.
+export async function openPage(url, { signal, timeout = 15_000, scale = 1 } = {}) {
   const startup = AbortSignal.any([AbortSignal.timeout(timeout), ...(signal ? [signal] : [])]);
   startup.throwIfAborted();
   const profile = mkdtempSync(join(tmpdir(), "map-pane-"));
   const chrome = spawn(
     CHROME,
-    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, ...CHROME_FLAGS, "--hide-scrollbars", "about:blank"],
+    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, ...CHROME_FLAGS, `--force-device-scale-factor=${scale}`, "--hide-scrollbars", "about:blank"],
     // TMPDIR inside the profile: Linux Chrome leaves org.chromium.Chromium.* temp files that a SIGKILL never removes.
     // detached: its own process group, so close() can kill the helper processes too (POSIX only).
     { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, TMPDIR: profile }, detached: !IS_WINDOWS },
@@ -136,7 +138,7 @@ async function main() {
   for (const sig of SIGNALS) process.on(sig, cancelStartup);
   let page;
   try {
-    page = await openPage(url, { signal: startup.signal });
+    page = await openPage(url, { signal: startup.signal, scale: dpr });
   } catch (error) {
     if (startup.signal.aborted) return;
     throw error;
@@ -147,7 +149,7 @@ async function main() {
     page.send("Emulation.setDeviceMetricsOverride", {
       width: Math.round(cssW),
       height: Math.round(cssH),
-      deviceScaleFactor: 1, // screencast frames are always CSS size, a higher value gains nothing
+      deviceScaleFactor: 0, // 0 keeps Chrome's --force-device-scale-factor: frames get one pixel per terminal pixel
       mobile: false,
     });
 
