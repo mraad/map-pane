@@ -38,8 +38,12 @@ export function chromePath(env = process.env, platform = process.platform, exist
   return candidates.find((path) => exists(path)) ?? candidates[0];
 }
 
-/** Flags that only make sense on one platform. Metal is Apple's GPU API. */
-export const gpuFlags = (platform = process.platform) => (platform === "darwin" ? ["--use-angle=metal", "--enable-gpu"] : []);
+/**
+ * Flags that only make sense on one platform. Metal is Apple's GPU API. On Linux, headless Chrome with no display
+ * has no WebGL2, which the SDK needs: SwiftShader renders it in software.
+ */
+export const gpuFlags = (platform = process.platform) =>
+  platform === "darwin" ? ["--use-angle=metal", "--enable-gpu"] : platform === "linux" ? ["--enable-unsafe-swiftshader"] : [];
 /** macOS keychain flag: other platforms have no mock keychain. */
 export const keychainFlags = (platform = process.platform) => (platform === "darwin" ? ["--use-mock-keychain"] : []);
 
