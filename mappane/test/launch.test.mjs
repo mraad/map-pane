@@ -34,6 +34,7 @@ test("chromePath: CHROME wins, Windows looks in Program Files, Local AppData, th
 test("platform flags and openers", () => {
   assert.deepEqual(gpuFlags("darwin"), ["--use-angle=metal", "--enable-gpu"]);
   assert.deepEqual(gpuFlags("win32"), []);
+  assert.deepEqual(gpuFlags("linux"), ["--enable-unsafe-swiftshader"]);
   assert.deepEqual(keychainFlags("darwin"), ["--use-mock-keychain"]);
   assert.deepEqual(keychainFlags("win32"), []);
   // A URL with & stays one argument: no shell is involved.
