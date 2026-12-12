@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { kittyFrame, parseInput, toCdp } from "./lib.mjs";
+import { dprOf, kittyFrame, parseInput, toCdp } from "./lib.mjs";
 import { chromePath, gpuFlags, IS_WINDOWS, keychainFlags } from "../cli/platform.mjs";
 
 const CHROME = chromePath();
@@ -126,8 +126,9 @@ async function main() {
     console.error("usage: pane.mjs <url>");
     process.exit(1);
   }
-  // Terminal pixels per CSS pixel. 2 on a Retina display.
-  const dpr = Number(process.env.MAP_PANE_DPR) || 2;
+  // Terminal pixels per CSS pixel: MAP_PANE_DPR, else worked out from each size report (dprOf).
+  const fixedDpr = Number(process.env.MAP_PANE_DPR) || 0;
+  let dpr = fixedDpr || 2;
   const out = process.stdout;
   const inp = process.stdin;
   const cols = () => out.columns ?? 80;
@@ -138,7 +139,8 @@ async function main() {
   for (const sig of SIGNALS) process.on(sig, cancelStartup);
   let page;
   try {
-    page = await openPage(url, { signal: startup.signal, scale: dpr });
+    // Chrome keeps its start scale: 2 stays sharp on Retina, and the terminal shrinks the frames on a 1x screen.
+    page = await openPage(url, { signal: startup.signal, scale: fixedDpr || 2 });
   } catch (error) {
     if (startup.signal.aborted) return;
     throw error;
@@ -177,7 +179,8 @@ async function main() {
   out.write("\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[?1016h");
   await setSize(cols() * 8, rows() * 16); // estimate until the terminal reports its pixel size
   const askSize = () => out.write("\x1b[14t"); // reply: CSI 4 ; height ; width t
-  out.on("resize", askSize);
+  // SIGWINCH, not stdout "resize": a move to a screen with another scale changes only the pixel size.
+  process.on("SIGWINCH", askSize);
   askSize();
 
   inp.setRawMode?.(true);
@@ -185,8 +188,10 @@ async function main() {
   inp.on("data", (data) => {
     for (const ev of parseInput(data)) {
       if (ev.type === "quit") return quit();
-      if (ev.type === "size") setSize(ev.w / dpr, ev.h / dpr);
-      else for (const [method, params] of toCdp(ev, dpr)) page.send(method, params);
+      if (ev.type === "size") {
+        dpr = fixedDpr || dprOf(ev.h / rows());
+        setSize(ev.w / dpr, ev.h / dpr);
+      } else for (const [method, params] of toCdp(ev, dpr)) page.send(method, params);
     }
   });
   inp.on("end", quit);

@@ -330,7 +330,7 @@ Each bridge can have many pages open (panes, browsers). All pages of one bridge 
 | Variable | Default | Meaning |
 |---|---|---|
 | `CHROME` | Chrome in `/Applications` on macOS, Chrome or Chromium in `/usr/bin` on Linux | Chrome binary. `chrome-headless-shell` also works. |
-| `MAP_PANE_DPR` | `2` | Terminal pixels for each CSS pixel. Use `1` on a display that is not Retina, or the map shows at twice its size. |
+| `MAP_PANE_DPR` | auto | Terminal pixels for each CSS pixel. The pane finds it from the cell height: 2 on Retina, 1 on other screens. It finds it again when the window moves to another screen. Set it only if the map shows at the wrong size (for example, with a very large font). |
 | `MAP_PANE_BASEMAP` | `osm` | Start basemap. A legacy id only. |
 | `MAP_PANE_CENTER` | none | Start center, `latitude,longitude` |
 | `MAP_PANE_ZOOM` | `3` | Start zoom, 0 to 23. Needs `MAP_PANE_CENTER`. |

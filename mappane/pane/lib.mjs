@@ -41,6 +41,11 @@ export function parseInput(data) {
   return events;
 }
 
+// Terminal pixels per CSS pixel from the cell height in terminal pixels: Ghostty's default font gives
+// 28 px cells on Retina and 14 px on a 1x screen.
+// shortcut: assumes 1x or 2x screens; a font so large that a 1x cell is 21 px or taller reads as Retina, set MAP_PANE_DPR then.
+export const dprOf = (cellHeight) => (cellHeight >= 21 ? 2 : 1);
+
 const BUTTONS = ["left", "middle", "right", "none"];
 const BUTTON_MASK = [1, 4, 2, 0];
 const VK = { Enter: 13, Backspace: 8, Tab: 9, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
