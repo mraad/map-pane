@@ -125,7 +125,7 @@ export async function saveWebMap(view, { title }) {
   if (temporary.length) throw new Error(`Cannot save layers served by the local bridge: ${temporary.map(layer => layer.title || layer.id).join(", ")}. Use a permanent URL, or import the data as GeoJSON with graphics and remove the local layer.`);
   const unsupported = layers.find((layer) => layer.type === "graphics");
   if (unsupported) throw new Error(`Layer ${unsupported.title} has mixed geometry and cannot be saved`);
-  // Most SDK 5.2 layers have no clone(), and a layer added to the WebMap leaves the view's map: save their
+  // Most SDK 6.0 layers have no clone(), and a layer added to the WebMap leaves the view's map: save their
   // web map JSON instead. Taken with the check above, before any await, so page code cannot slip a layer in.
   const operationalLayers = layers.map((layer) => (layer.type === "feature" && !layer.url ? featureCollection(layer) : layer.toJSON()));
   const [WebMap, Portal] = await Promise.all([

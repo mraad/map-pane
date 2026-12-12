@@ -1,6 +1,6 @@
 # map-pane
 
-A live web map that an agent drives from the terminal. The map is built on the ArcGIS Maps SDK for JavaScript 5.2.2.
+A live web map that an agent drives from the terminal. The map is built on the ArcGIS Maps SDK for JavaScript 6.0.
 Headless Chrome draws the map. A terminal pane shows it, and takes your mouse and keys.
 
 Claude Code, Codex and Pi use one skill, `map-pane`, which runs the CLI `mappane/bin/map-command`. You can run the CLI too.

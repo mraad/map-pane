@@ -82,8 +82,8 @@ const LAYER_TYPES = {
     const info = await parquetUtils.getParquetLayerInfo(new ParquetFilesData({ urls })).catch(err => {
       throw new Error(`layer failed to load: ${err.message}`)
     })
-    // GeoParquet without a `crs` means OGC:CRS84 (GDAL writes none for WGS84), but SDK 5.2 then reads the geometry
-    // with no spatial reference and every query fails ("reading 'toJSON'"). Default only a missing one: a layer-level
+    // GeoParquet without a `crs` means OGC:CRS84 (GDAL writes none for WGS84), but the SDK then reads the geometry
+    // with no spatial reference: every query fails in 5.2 ("reading 'toJSON'") and finds no features in 6.0. Default only a missing one: a layer-level
     // spatialReference would override a file's own `crs`.
     return new ParquetLayer({ ...info, spatialReference: info.spatialReference ?? { wkid: 4326 } })
   },
@@ -117,7 +117,7 @@ async function extentOf(layer) {
     const { count, extent } = await layer.queryExtent()
     // The query honours the layer's filter: no match means nothing to show, not the whole service.
     if (count === 0) throw new Error(`layer "${layer.title ?? layer.id}" has no features to go to (check its filter)`)
-    // SDK 5.2: one client-side point gets a padded extent in metres labelled WGS84 (spans the globe): use the feature.
+    // One client-side point: SDK 5.2 gave a padded extent in metres labelled WGS84, 6.0 a 1 m box. Go to the feature.
     if (count === 1 && layer.queryFeatures) {
       const { features: [feature] } = await layer.queryFeatures(Object.assign(layer.createQuery(), { returnGeometry: true }))
       if (feature?.geometry) return feature.geometry

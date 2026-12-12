@@ -58,10 +58,9 @@ after(async () => {
   }
 });
 
-test("the page loads ArcGIS Maps SDK 5.2.2 with zoom and a hidden legend", async () => {
-  // The 5.2.2 CDN release reports fullVersion "5.2.1" in its core kernel, so check the load URL.
-  assert.ok(await evaluate("performance.getEntriesByType('resource').some((e) => e.name.startsWith('https://js.arcgis.com/5.2.2/core'))"));
-  assert.equal(await evaluate("$arcgis.import('@arcgis/core/kernel.js').then((k) => k.version)"), "5.2");
+test("the page loads ArcGIS Maps SDK 6.0 with zoom and a hidden legend", async () => {
+  assert.ok(await evaluate("performance.getEntriesByType('resource').some((e) => e.name.startsWith('https://js.arcgis.com/6.0/core'))"));
+  assert.equal(await evaluate("$arcgis.import('@arcgis/core/kernel.js').then((k) => k.version)"), "6.0");
   assert.equal(await evaluate("location.hash"), "#e2e");
   assert.deepEqual(await evaluate("[...document.querySelector('arcgis-map').children].map((e) => e.localName)"), ["arcgis-zoom", "arcgis-legend"]);
   assert.equal(await evaluate(LEGEND_SHOWN), false);
@@ -326,7 +325,7 @@ test("saving a web map refuses a bridge-served layer before contacting the porta
   await assert.rejects(command({ command: "save-webmap", title: "Local map" }), /local bridge: Local parquet/);
 });
 
-test("saving a web map copies layers that have no clone() in SDK 5.2 and gets as far as the portal", { timeout: 60_000 }, async () => {
+test("saving a web map copies layers that have no clone() in SDK 6.0 and gets as far as the portal", { timeout: 60_000 }, async () => {
   await bridge().clear();
   assert.deepEqual(await evaluate(`(async () => {
     const [GeoJSONLayer, MapImageLayer, GroupLayer] = await Promise.all(["GeoJSONLayer", "MapImageLayer", "GroupLayer"]
