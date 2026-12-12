@@ -86,7 +86,7 @@ test("save-webmap needs a sign-in, saves a basemap-only WebMap, then writes ever
   const local = { id: "local", title: "Wells", type: "feature", opacity: 1, visible: true, geometryType: "point", objectIdField: "__oid",
     fields: [json({ name: "__oid", type: "esriFieldTypeOID" })], renderer: json({ type: "simple" }), definitionExpression: "__oid > 1",
     source: { toArray: () => [{ geometry: json({ x: 1, y: 2 }), attributes: { __oid: 1 } }] } };
-  // No clone(): most SDK 5.2 layers have none, so save-webmap writes toJSON() instead.
+  // No clone(): most SDK 6.0 layers have none, so save-webmap writes toJSON() instead.
   const service = { id: "service", type: "map-image", url: "https://example.com/MapServer", toJSON: () => ({ id: "service", layerType: "ArcGISMapServiceLayer" }) };
   let layers = [local, service];
   let descendants = [];

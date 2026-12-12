@@ -93,7 +93,7 @@ html { scroll-behavior: smooth; }
 
 <main>
 <header class="doc">
-  <div class="docid"><span>map-pane</span><span>Version 0.6.4</span><span>ArcGIS Maps SDK for JavaScript 5.2.2</span><span>Written in ASD-STE100 style</span></div>
+  <div class="docid"><span>map-pane</span><span>Version 0.6.6</span><span>ArcGIS Maps SDK for JavaScript 6.0</span><span>Written in ASD-STE100 style</span></div>
   <h1>map-pane <span>Manual</span></h1>
   <p class="lede">map-pane is a live web map. An agent controls the map from the terminal. You can control it from the terminal too. This manual tells you how to install, start, use and stop the map.</p>
 </header>
@@ -126,7 +126,7 @@ html { scroll-behavior: smooth; }
 
 <!-- 1 -->
 <h2 id="about"><span class="n">1</span>What map-pane is</h2>
-<p>map-pane shows a map that is built on the ArcGIS Maps SDK for JavaScript 5.2.2.</p>
+<p>map-pane shows a map that is built on the ArcGIS Maps SDK for JavaScript 6.0.</p>
 <p>Headless Chrome draws the map. A terminal pane shows the map with Kitty graphics. The pane sends your mouse and keys to the map. A browser tab can show the same map.</p>
 <p>An agent changes the map with a command line tool, <code>mappane/bin/map-command</code>. The agent can be Claude Code, Codex or Pi. One skill, <code>map-pane</code>, tells each agent how to use the tool.</p>
 <figure>
@@ -164,7 +164,7 @@ html { scroll-behavior: smooth; }
 <div class="table"><pre class="diagram">agent ── skill ── bin/map-command ──Unix socket──> bridge (127.0.0.1:&lt;port&gt;)
                                                      │ SSE /events      ▲ POST /ack, /state
                                                      ▼                  │
-                                   every map page: index.html + app.js (SDK 5.2.2 from the CDN)
+                                   every map page: index.html + app.js (SDK 6.0 from the CDN)
                                      ├─ Kitty pane: headless Chrome, frames as Kitty graphics
                                      └─ browser: map-pane --browser, or any tab</pre></div>
 <p>All map pages of one bridge show the same map. The bridge keeps a log of the commands that change the map. The bridge sends the log again to each page that opens. The log is in the memory of the bridge. A new bridge starts with an empty map.</p>
@@ -777,7 +777,7 @@ claude plugin validate .                   # Claude marketplace and skill-only p
   <li>The Claude Code plugin, the Codex plugin and the Pi package have one version. Change the three versions together.</li>
 </ul>
 
-<footer>map-pane 0.6.4 · MIT license · github.com/mraad/map-pane · ArcGIS is a trademark of Esri. This project is not affiliated with Esri.</footer>
+<footer>map-pane 0.6.6 · MIT license · github.com/mraad/map-pane · ArcGIS is a trademark of Esri. This project is not affiliated with Esri.</footer>
 </main>
 </body>
 </html>

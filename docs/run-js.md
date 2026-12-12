@@ -247,4 +247,4 @@ The `map-pane` skill tells the agent to use `scripts/map-command js`. Ask in pla
 - The code is not isolated. See the security note at the top.
 - A loop that never ends blocks the page. No deadline in the page can stop it.
 - The answer shows the result of one page. Other open pages run the same code, but their results are not compared.
-- SDK version: 5.2.2. Module paths are those of `@arcgis/core`.
+- SDK version: 6.0. Module paths are those of `@arcgis/core`.

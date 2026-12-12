@@ -4,7 +4,7 @@ Guidance for agents working in this repository.
 
 ## What this is
 
-A live web map (ArcGIS Maps SDK for JavaScript 5.2.2, vanilla JS, no build step) driven by agents.
+A live web map (ArcGIS Maps SDK for JavaScript 6.0, vanilla JS, no build step) driven by agents.
 `mappane/` is the runtime (`mappane/bin/map-pane` Kitty pane or browser, `mappane/bin/map-command` CLI, bridge `web/server.mjs`).
 The CLI is a printer over `run()`/`connect()` exported by `mappane/cli/command.mjs` (package export `map-pane`); keep CLI behavior in `run`.
 `mappane/cli/platform.mjs` (Chrome path, opener, Windows pipe name), `cli/launch.mjs` (Node launcher: pane, `--browser`, `--close` on every platform, under one lock, `launch.lock`; bash `bin/map-pane` hands these over to it and adds `--split` and closing Chrome tabs; under Git Bash/MSYS it hands over everything). `.cmd` files in `bin/` and the skill's `scripts/` are the cmd and PowerShell entry points.
@@ -49,7 +49,6 @@ Suites: `mappane/web/server.test.mjs` (bridge over TCP, OS-assigned ports), `map
 - Kitty pane: ack screencast frames in the `stdout.write` callback; frames use `q=2`; `quit()` cleans up on every exit path.
 - `--split` uses `initial input` + `exec`, and targets the launcher's tty. Settings go in `environment variables`, never the typed line (macOS drops a canonical-mode line over 1024 bytes).
 - Windows: no `process.getuid`, no Unix socket, no signals. Keep `ownerId()`, the named pipe + registry file, and `/shutdown` (socket only). `launch.test.mjs` runs on every platform; keep it free of bash.
-- Zoom only through `extentOf` in `app.js` (`queryExtent()` honours `definitionExpression`; one match uses the feature's geometry, since SDK 5.2 pads a one-point extent wrongly). GeoParquet with no `crs` gets OGC:CRS84.
+- Zoom only through `extentOf` in `app.js` (`queryExtent()` honours `definitionExpression`; one match uses the feature's geometry, since the SDK's one-point extent is wrong in 5.2 and a 1 m box in 6.0). GeoParquet with no `crs` gets OGC:CRS84.
 - One GeoJSON reader: `toGraphics` in `web/geojson.js` (ring order, checks) serves `add_graphic`, `graphics` and GeoPackage.
 - `shortcut:` comments mark accepted limits (growing log, inline GeoPackage log).
-- The SDK CDN at `5.2.2` reports `kernel.fullVersion = "5.2.1"`; tests check the load URL instead.
