@@ -18,7 +18,7 @@ test("--browser starts a detached bridge once, opens its page, and --close stops
   for (const name of [opener, "osascript"]) {
     writeFileSync(join(tmp, name), `#!/bin/sh\necho "$@" >> "${tmp}/${name}.log"\n`, { mode: 0o700 });
   }
-  const env = { ...process.env, TMPDIR: tmp, PATH: `${tmp}:${process.env.PATH}` };
+  const env = { ...process.env, TMPDIR: tmp, MAP_PANE_SOCKET: "", MAP_PANE_TOKEN: "", MAP_PANE_OPEN: "1", PATH: `${tmp}:${process.env.PATH}` };
   const launch = (flag) => run(LAUNCHER, [flag], { env });
   const state = join(tmp, `map-pane-${process.getuid()}`, "browser.json");
   t.after(() => {

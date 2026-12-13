@@ -2,6 +2,8 @@
 
 <!-- Published: https://thunderheadxpler.blogspot.com/2026/11/map-pane-one-live-map-for-claude-code.html -->
 
+> Published in November 2026. This article describes SDK 5.2.2. See the [current guide](standalone.md) for setup and usage.
+
 I work most of the day in a terminal with a coding agent. When the work is spatial, I want to see the result on a map. I do not want to leave the terminal, and I do not want to write a web app first.
 
 map-pane is my answer. It is a live web map that an agent drives from the shell. The map uses the ArcGIS Maps SDK for JavaScript 5.2.2. Headless Chrome draws the map, and a terminal pane shows it. The pane also takes your mouse and keys, so you can pan and zoom by hand while the agent works.

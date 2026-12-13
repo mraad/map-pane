@@ -107,9 +107,9 @@ function toPage(entry, replay) {
 }
 
 // Ids are `<epoch>:<n>:<login id the page got>`: a page can see later commands before a pending login is the last one.
-const sse = (res, message, withId = true) => {
+const sse = (res, message) => {
   if (message.op === 'login' && message.id != null) loginIds.set(res, message.id)
-  res.write(`${withId && message.id != null ? `id: ${epoch}:${message.id}:${loginIds.get(res) ?? 0}\n` : ''}data: ${JSON.stringify(message)}\n\n`)
+  res.write(`${message.id != null ? `id: ${epoch}:${message.id}:${loginIds.get(res) ?? 0}\n` : ''}data: ${JSON.stringify(message)}\n\n`)
 }
 
 const body = async req => {
@@ -212,11 +212,13 @@ const handler = async (req, res) => {
       const [lastEpoch, cursor, lastLoginId] = String(req.headers['last-event-id'] ?? '').split(':')
       const lastN = Number(cursor)
       const isKnown = lastEpoch === epoch && Number.isSafeInteger(lastN) && lastN >= 0 && lastN < nextId
-      if (!isKnown) sse(res, { op: 'reset' }, false)
+      if (!isKnown) sse(res, { op: 'reset' })
       // Before the log: a logged basemap style or portal layer needs the token to replay.
-      if (lastLogin && (!isKnown || !(Number(lastLoginId) >= lastLogin.id))) {
+      const loginId = Number(lastLoginId)
+      if (isKnown && Number.isSafeInteger(loginId) && loginId > 0 && loginId < nextId) loginIds.set(res, loginId)
+      if (lastLogin && (loginIds.get(res) ?? 0) < lastLogin.id) {
         loginIds.set(res, lastLogin.id)
-        sse(res, { op: 'login', args: lastLogin.args, replay: true }, false)
+        sse(res, { op: 'login', args: lastLogin.args, replay: true })
       }
       // Ids increase in delivery order, with gaps for read-only and failed commands.
       let start = 0
@@ -234,7 +236,7 @@ const handler = async (req, res) => {
         sse(res, toPage(entry, true))
         if (pending.has(entry.id)) replayed.add(entry.id)
       }
-      if (!isKnown && state.center) sse(res, { op: 'go_to', args: { center: state.center, zoom: state.zoom }, replay: true }, false)
+      if (!isKnown && state.center) sse(res, { op: 'go_to', args: { center: state.center, zoom: state.zoom }, replay: true })
       tabs.add(res)
       tabIds.set(res, nextTab++)
       req.on('close', () => {
@@ -289,7 +291,7 @@ const handler = async (req, res) => {
       epoch = randomUUID().slice(0, 8)
       state = { ...state, layers: [] }
       // Sent as a replay: the page posts its state once the reset has run.
-      for (const tab of tabs) sse(tab, { op: 'reset', replay: true }, false)
+      for (const tab of tabs) sse(tab, { op: 'reset', replay: true })
       return json(res, 200, { ok: true, state: snapshot() })
     }
     if (req.method === 'POST' && route === '/cmd') {

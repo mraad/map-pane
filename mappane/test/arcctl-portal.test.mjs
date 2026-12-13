@@ -10,16 +10,15 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { serverUrl } from "./helpers/server-url.mjs";
+import { serverReady } from "./helpers/server-url.mjs";
 import { openPage } from "../pane/pane.mjs";
-import { commandSocket } from "../cli/command.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
 const { ARCGIS_PORTAL_URL: PORTAL, ARCGIS_CLIENT_ID: CLIENT, MAP_PANE_ARCCTL_DIR: DIR } = process.env;
 const missing = ["ARCGIS_PORTAL_URL", "ARCGIS_CLIENT_ID", "MAP_PANE_ARCCTL_DIR"].filter((name) => !process.env[name]);
 const skip = missing.length ? `set ${missing.join(", ")} (see the setup at the top of this file)` : false;
 const portal = PORTAL?.replace(/\/+$/, "");
-let server, page;
+let server, page, socket;
 
 const evaluate = async (expression) =>
   (await page.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result.value;
@@ -27,7 +26,7 @@ const evaluate = async (expression) =>
 // bin/map-command login --arcctl against this test's map; resolves to { code, out, err }.
 async function login(dir, args = []) {
   const proc = spawn(join(ROOT, "bin/map-command"), ["login", "--arcctl", ...args], { env: {
-    ...process.env, ARCCTL_CONFIG_DIR: dir, MAP_PANE_SOCKET: commandSocket(server.pid), MAP_PANE_PORTAL_URL: "",
+    ...process.env, ARCCTL_CONFIG_DIR: dir, MAP_PANE_SOCKET: socket, MAP_PANE_PORTAL_URL: "",
   } });
   let out = "", err = "";
   proc.stdout.on("data", (d) => { out += d; });
@@ -42,7 +41,9 @@ before(async (t) => {
   server = spawn(process.execPath, [join(ROOT, "web/server.mjs")], { env: {
     ...process.env, PORT: "0", MAP_PANE_BASEMAP: "osm", MAP_PANE_CENTER: "38.90,-77.03", MAP_PANE_ZOOM: "10", MAP_PANE_EXTENT: "",
   } });
-  page = await openPage(`${await serverUrl(server)}#arcctl`);
+  const ready = await serverReady(server, { socket: true });
+  socket = ready.socket;
+  page = await openPage(`${ready.page}#arcctl`);
   await t.waitFor(async () => assert.ok(await evaluate("window.view?.ready")), { interval: 200, timeout: 30_000 });
 });
 after(() => {

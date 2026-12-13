@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { test } from "node:test";
 import { EventEmitter, once } from "node:events";
-import { serverReady, serverUrl } from "./helpers/server-url.mjs";
+import { serverReady } from "./helpers/server-url.mjs";
 
 test("server URL waits for a complete line across stdout chunks", async (t) => {
   const child = spawn(process.execPath, ["-e", `
@@ -10,7 +10,7 @@ test("server URL waits for a complete line across stdout chunks", async (t) => {
     setTimeout(() => process.stdout.write('0.1:8765/\\npage: http://127.0.0.1:8765/?k=abc\\nextra output\\n'), 50);
   `]);
   t.after(() => child.kill());
-  assert.equal(await serverUrl(child), "http://127.0.0.1:8765/?k=abc");
+  assert.equal((await serverReady(child)).page, "http://127.0.0.1:8765/?k=abc");
 });
 
 for (const [name, source, message, timeout] of [
@@ -22,13 +22,13 @@ for (const [name, source, message, timeout] of [
   test(`server startup reports ${name}`, async (t) => {
     const child = spawn(process.execPath, ["-e", source]);
     t.after(() => child.kill());
-    await assert.rejects(serverUrl(child, timeout), message);
+    await assert.rejects(serverReady(child, { timeout }), message);
   });
 }
 
 test("server startup reports spawn errors", async () => {
   const child = spawn("/nonexistent/map-pane-test-server");
-  await assert.rejects(serverUrl(child), /ENOENT/);
+  await assert.rejects(serverReady(child), /ENOENT/);
 });
 
 // Emit exact chunks: OS pipe buffering must not decide whether a fragmentation test passes.

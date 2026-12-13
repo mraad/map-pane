@@ -170,6 +170,8 @@ test("CLI verbs become bridge ops; results and page errors come back", { timeout
     [["basemap", "satellite"], { op: "set_basemap", args: { basemap: "satellite" } }],
     [["basemap"], { op: "get_basemap", args: {} }],
     [["basemap", "list"], { op: "list_basemaps", args: {} }],
+    [["map-service", "https://example.com/MapServer"], { op: "add_layer", args: { type: "map-image", url: "https://example.com/MapServer", zoomTo: false } }],
+    [["geojson", "https://example.com/data.json"], { op: "add_layer", args: { type: "geojson", url: "https://example.com/data.json", zoomTo: false } }],
     [["feature-service", "https://example.com/FeatureServer"], { op: "add_layer", args: { type: "feature", url: "https://example.com/FeatureServer", zoomTo: false } }],
     [["parquet", "https://example.com/cities.parquet"], { op: "add_layer", args: { type: "parquet", url: "https://example.com/cities.parquet", zoomTo: false } }],
     [["graphics", file, "--title", "Points"], { op: "graphics", args: { data, title: "Points" } }],
@@ -433,5 +435,6 @@ test("update-layer needs one valid change", () => {
   assert.throws(() => op({}), /at least one of/);
   for (const opacity of ["", " ", "1.5", "-0.1", "half"]) assert.throws(() => op({ opacity }), /--opacity/, opacity);
   assert.throws(() => op({ visible: "yes" }), /--visible/);
+  assert.deepEqual(op({ labels: null }).args, { id: "L1", labelingInfo: null });
   assert.deepEqual(op({ title: "New", opacity: "1" }), { op: "update_layer", args: { id: "L1", title: "New", opacity: 1 } });
 });
