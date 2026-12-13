@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { kittyFrame, parseInput, toCdp } from "./lib.mjs";
+import { dprOf, kittyFrame, parseInput, toCdp } from "./lib.mjs";
 import { chromePath, gpuFlags, IS_WINDOWS, keychainFlags } from "../cli/platform.mjs";
 
 const CHROME = chromePath();
@@ -30,13 +30,15 @@ const CHROME_FLAGS = [
 ];
 
 // Start headless Chrome on a throwaway profile and open url. Returns a small CDP client.
-export async function openPage(url, { signal, timeout = 15_000 } = {}) {
+// scale: device pixels per CSS pixel. Screencast frames follow it only when Chrome starts with it:
+// Emulation.setDeviceMetricsOverride's deviceScaleFactor leaves them at CSS size.
+export async function openPage(url, { signal, timeout = 15_000, scale = 1 } = {}) {
   const startup = AbortSignal.any([AbortSignal.timeout(timeout), ...(signal ? [signal] : [])]);
   startup.throwIfAborted();
   const profile = mkdtempSync(join(tmpdir(), "map-pane-"));
   const chrome = spawn(
     CHROME,
-    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, ...CHROME_FLAGS, "--hide-scrollbars", "about:blank"],
+    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, ...CHROME_FLAGS, `--force-device-scale-factor=${scale}`, "--hide-scrollbars", "about:blank"],
     // TMPDIR inside the profile: Linux Chrome leaves org.chromium.Chromium.* temp files that a SIGKILL never removes.
     // detached: its own process group, so close() can kill the helper processes too (POSIX only).
     { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, TMPDIR: profile }, detached: !IS_WINDOWS },
@@ -124,8 +126,9 @@ async function main() {
     console.error("usage: pane.mjs <url>");
     process.exit(1);
   }
-  // Terminal pixels per CSS pixel. 2 on a Retina display.
-  const dpr = Number(process.env.MAP_PANE_DPR) || 2;
+  // Terminal pixels per CSS pixel: MAP_PANE_DPR, else worked out from each size report (dprOf).
+  const fixedDpr = Number(process.env.MAP_PANE_DPR) || 0;
+  let dpr = fixedDpr || 2;
   const out = process.stdout;
   const inp = process.stdin;
   const cols = () => out.columns ?? 80;
@@ -136,7 +139,8 @@ async function main() {
   for (const sig of SIGNALS) process.on(sig, cancelStartup);
   let page;
   try {
-    page = await openPage(url, { signal: startup.signal });
+    // Chrome keeps its start scale: 2 stays sharp on Retina, and the terminal shrinks the frames on a 1x screen.
+    page = await openPage(url, { signal: startup.signal, scale: fixedDpr || 2 });
   } catch (error) {
     if (startup.signal.aborted) return;
     throw error;
@@ -147,7 +151,7 @@ async function main() {
     page.send("Emulation.setDeviceMetricsOverride", {
       width: Math.round(cssW),
       height: Math.round(cssH),
-      deviceScaleFactor: 1, // screencast frames are always CSS size, a higher value gains nothing
+      deviceScaleFactor: 0, // 0 keeps Chrome's --force-device-scale-factor: frames get one pixel per terminal pixel
       mobile: false,
     });
 
@@ -175,7 +179,8 @@ async function main() {
   out.write("\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[?1016h");
   await setSize(cols() * 8, rows() * 16); // estimate until the terminal reports its pixel size
   const askSize = () => out.write("\x1b[14t"); // reply: CSI 4 ; height ; width t
-  out.on("resize", askSize);
+  // SIGWINCH, not stdout "resize": a move to a screen with another scale changes only the pixel size.
+  process.on("SIGWINCH", askSize);
   askSize();
 
   inp.setRawMode?.(true);
@@ -183,8 +188,10 @@ async function main() {
   inp.on("data", (data) => {
     for (const ev of parseInput(data)) {
       if (ev.type === "quit") return quit();
-      if (ev.type === "size") setSize(ev.w / dpr, ev.h / dpr);
-      else for (const [method, params] of toCdp(ev, dpr)) page.send(method, params);
+      if (ev.type === "size") {
+        dpr = fixedDpr || dprOf(ev.h / rows());
+        setSize(ev.w / dpr, ev.h / dpr);
+      } else for (const [method, params] of toCdp(ev, dpr)) page.send(method, params);
     }
   });
   inp.on("end", quit);

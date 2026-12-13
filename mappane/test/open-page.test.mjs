@@ -45,3 +45,15 @@ test("openPage rejects pending and future requests after disconnect", { timeout:
   await rejected;
   await assert.rejects(page.send("Runtime.evaluate", { expression: "1" }), /Chrome closed/);
 });
+
+test("openPage scale gives screencast frames in device pixels", { timeout: 20_000 }, async (t) => {
+  const page = await openPage("data:text/html,<h1>scale</h1>", { scale: 2 });
+  t.after(() => page.close());
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 300, height: 200, deviceScaleFactor: 0, mobile: false });
+  const frame = new Promise((ok) => page.on("Page.screencastFrame", ok));
+  await page.send("Page.startScreencast", { format: "png" });
+  const png = Buffer.from((await frame).data, "base64");
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [600, 400], "PNG IHDR width and height");
+  const { result } = await page.send("Runtime.evaluate", { expression: "[devicePixelRatio, innerWidth]", returnByValue: true });
+  assert.deepEqual(result.value, [2, 300]);
+});

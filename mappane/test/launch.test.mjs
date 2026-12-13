@@ -15,6 +15,18 @@ import { request } from "../cli/command.mjs";
 import { chromePath, gpuFlags, IS_WINDOWS, keychainFlags, openerFor, ownerId, windowsPipe } from "../cli/platform.mjs";
 
 const run = promisify(execFile);
+
+// Stops every bridge that registered under tmp (command-<pid>.sock, or command-<pid>.pipe on Windows), then deletes tmp.
+// A test that fails halfway skips its own --close; without this its bridge outlives the deleted folder.
+// Only for tests whose folder holds real bridges: some tests plant command-1.* files that name pid 1.
+function cleanUp(tmp) {
+  const dir = join(tmp, `map-pane-${ownerId()}`);
+  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+    const pid = /^command-(\d+)\.(sock|pipe)$/.exec(name)?.[1];
+    if (pid) try { process.kill(Number(pid)); } catch {} // already gone
+  }
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+}
 const LAUNCH = join(import.meta.dirname, "../cli/launch.mjs");
 const COMMAND = join(import.meta.dirname, "../cli/command.mjs");
 
@@ -55,10 +67,7 @@ test("launch.mjs --browser starts one detached bridge, reuses it, and --close st
   const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: "", MAP_PANE_OPEN: "0" };
   const launch = (flag) => run(process.execPath, [LAUNCH, flag], { env });
   const state = join(tmp, `map-pane-${ownerId()}`, "browser.json");
-  t.after(() => {
-    if (existsSync(state)) { try { process.kill(JSON.parse(readFileSync(state, "utf8")).pid); } catch {} }
-    rmSync(tmp, { recursive: true, force: true });
-  });
+  t.after(() => cleanUp(tmp));
 
   const first = JSON.parse((await launch("--browser")).stdout);
   assert.match(first.url, /^http:\/\/127\.0\.0\.1:\d+\/\?k=[0-9a-f]{32}$/, "the page URL carries the bridge key");
@@ -92,10 +101,7 @@ test("parallel --browser calls start one bridge, and --close leaves none", { tim
   const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: "", MAP_PANE_OPEN: "0" };
   const infoOf = (url) => fetch(new URL("/api/info", url)).then((r) => r.json());
   let urls = [];
-  t.after(async () => {
-    for (const url of urls) await infoOf(url).then(({ pid }) => process.kill(pid)).catch(() => {});
-    rmSync(tmp, { recursive: true, force: true });
-  });
+  t.after(() => cleanUp(tmp));
   const opened = await Promise.all(Array.from({ length: 4 }, () => run(process.execPath, [LAUNCH, "--browser"], { env })));
   urls = [...new Set(opened.map(({ stdout }) => JSON.parse(stdout).url))];
   assert.equal(urls.length, 1, "one bridge");
@@ -140,9 +146,8 @@ test("a bridge that drops the connection counts as gone, and --browser starts it
   const server = droppingServer().listen(socket);
   const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: socket, MAP_PANE_OPEN: "0" };
   t.after(async () => {
-    await run(process.execPath, [LAUNCH, "--close"], { env }).catch(() => {});
     server.close();
-    rmSync(tmp, { recursive: true, force: true });
+    cleanUp(tmp);
   });
   await once(server, "listening");
   const { stdout, stderr } = await run(process.execPath, [LAUNCH, "--browser"], { env });
@@ -197,8 +202,7 @@ if (process.argv[1]?.endsWith("pane.mjs")) {
     const ending = setInterval(endPanes, 100);
     await Promise.allSettled(launched);
     clearInterval(ending);
-    await start("--close").catch(() => {});
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+    cleanUp(tmp);
   });
 
   const panes = Array.from({ length: 3 }, () => start());
@@ -225,10 +229,7 @@ test("the bridge refuses /shutdown and hides its socket over TCP", { timeout: 30
   const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
   const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: "", MAP_PANE_OPEN: "0" };
   const { url } = JSON.parse((await run(process.execPath, [LAUNCH, "--browser"], { env })).stdout);
-  t.after(async () => {
-    await run(process.execPath, [LAUNCH, "--close"], { env }).catch(() => {});
-    rmSync(tmp, { recursive: true, force: true });
-  });
+  t.after(() => cleanUp(tmp));
   // Even with the bridge key: shutdown is for the socket only.
   const response = await fetch(new URL(`/shutdown${new URL(url).search}`, url), { method: "POST", body: "{}" });
   assert.equal(response.status, 403);
@@ -241,7 +242,7 @@ test("the bridge refuses /shutdown and hides its socket over TCP", { timeout: 30
 
 test("--browser fails and leaves no bridge when the bridge has no command socket", { timeout: 60000 }, async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
-  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  t.after(() => cleanUp(tmp));
   const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: "", MAP_PANE_OPEN: "0" };
   // Preloaded into the bridge: listening on a socket or pipe fails; the TCP port works.
   const preload = join(tmp, "no-socket.mjs");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { kittyFrame, parseInput, toCdp } from "../pane/lib.mjs";
+import { dprOf, kittyFrame, parseInput, toCdp } from "../pane/lib.mjs";
 
 test("kittyFrame splits the payload into chunks of 4096 and marks the last one", () => {
   const payload = "A".repeat(10000);
@@ -60,4 +60,10 @@ test("toCdp sends key down and key up", () => {
   assert.deepEqual(calls.map((c) => c[1].type), ["keyDown", "keyUp"]);
   assert.equal(calls[0][1].windowsVirtualKeyCode, 37);
   assert.equal(toCdp({ type: "text", text: "+" })[0][1].text, "+");
+});
+
+test("dprOf tells a Retina cell from a 1x cell (Ghostty heights measured on both screens)", () => {
+  assert.equal(dprOf(2048 / 73), 2);
+  assert.equal(dprOf(1024 / 73), 1);
+  assert.equal(dprOf(990 / 70), 1);
 });
