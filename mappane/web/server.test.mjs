@@ -482,6 +482,23 @@ test('a page that opens after a login gets the login first, then the log', async
   assert.equal(again.messages.find(m => m.op === 'login')?.args.token, 'T3', 'a reconnecting page gets the login it missed')
 })
 
+test('two reconnects retain the login cursor without replaying the same login', async t => {
+  const own = await startBridge()
+  t.after(() => stopBridge(own))
+  let cursor
+  for (const op of ['login', 'extent', 'extent']) {
+    const tab = page({ port: own.port, lastEventId: cursor })
+    t.after(() => tab.close())
+    await tab.ready
+    await cmd(op, {}, own.port)
+    await tab.until(() => tab.messages.some(m => m.op === op))
+    if (cursor) assert.deepEqual(tab.messages.map(m => m.op), ['extent'])
+    cursor = tab.ids.at(-1)
+    assert.ok(cursor)
+    tab.close()
+  }
+})
+
 test('a slow older login cannot replace a newer successful login in replay', async t => {
   const own = await startBridge()
   t.after(() => stopBridge(own))

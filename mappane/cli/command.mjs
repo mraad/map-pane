@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { text as readText } from "node:stream/consumers";
 import { createHash, randomBytes } from "node:crypto";
-import { BASEMAPS, HELP, parseCommand, portalRoot } from "../web/commands.js";
+import { BASEMAPS, HELP, URL_LAYERS, parseCommand, portalRoot } from "../web/commands.js";
 import { IS_WINDOWS, openUrl, ownerId, windowsPipe } from "./platform.mjs";
 
 // An owner-only folder: on Linux tmpdir() is the shared /tmp, where another user could create a socket
@@ -76,6 +76,7 @@ export function request(socketPath, path, body, signal) {
 // Data commands keep the current extent (zoomTo false); run zoom afterwards.
 export function toOp(command) {
   const { command: name, ...input } = command;
+  if (Object.hasOwn(URL_LAYERS, name)) return { op: "add_layer", args: { type: URL_LAYERS[name], url: input.url, zoomTo: false } };
   switch (name) {
     case "extent": return { op: "extent", args: {} };
     case "zoom": return { op: "zoom", args: input.value ? { layer: input.value } : {} };
@@ -86,7 +87,11 @@ export function toOp(command) {
     case "reorder": return { op: "reorder_layer", args: { id: input.layer, index: input.position } };
     case "update-layer": {
       const { layer, title, renderer, labels, filter, opacity, visible } = input;
-      const args = { id: layer, title, renderer, labelingInfo: labels && [labels].flat(), definitionExpression: filter };
+      const args = { id: layer };
+      if (title !== undefined) args.title = title;
+      if (renderer !== undefined) args.renderer = renderer;
+      if (labels !== undefined) args.labelingInfo = labels && [labels].flat();
+      if (filter !== undefined) args.definitionExpression = filter;
       if (opacity !== undefined) {
         args.opacity = opacity.trim() ? Number(opacity) : NaN;
         if (!(args.opacity >= 0 && args.opacity <= 1)) throw new Error("--opacity must be between 0 and 1");
@@ -95,10 +100,10 @@ export function toOp(command) {
         if (!["true", "false"].includes(visible)) throw new Error("--visible must be true or false");
         args.visible = visible === "true";
       }
-      if (Object.values(args).filter((value) => value !== undefined).length < 2) {
+      if (Object.keys(args).length < 2) {
         throw new Error("update-layer needs at least one of --title, --renderer, --labels, --filter, --opacity, --visible");
       }
-      return { op: "update_layer", args: JSON.parse(JSON.stringify(args)) };
+      return { op: "update_layer", args };
     }
     case "screenshot": return { op: "screenshot", args: {} };
     case "basemap":
@@ -106,10 +111,6 @@ export function toOp(command) {
       return input.value ? { op: "set_basemap", args: { basemap: input.value } } : { op: "get_basemap", args: {} };
     case "login": return { op: "login", args: input };
     case "save-webmap": return { op: "save_webmap", args: { title: input.title } };
-    case "map-service": return { op: "add_layer", args: { type: "map-image", url: input.url, zoomTo: false } };
-    case "feature-service": return { op: "add_layer", args: { type: "feature", url: input.url, zoomTo: false } };
-    case "geojson": return { op: "add_layer", args: { type: "geojson", url: input.url, zoomTo: false } };
-    case "parquet": return { op: "add_layer", args: { type: "parquet", url: input.url, zoomTo: false } };
     case "geopackage": return { op: "geopackage", args: input };
     case "graphics": return { op: "graphics", args: input };
     case "js": {

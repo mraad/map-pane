@@ -61,10 +61,13 @@ test("windowsPipe and ownerId make safe names", () => {
   assert.match(ownerId(), /^[\w.-]+$/);
 });
 
+const launchEnv = (tmp, socket = "") => ({
+  ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: socket, MAP_PANE_TOKEN: "", MAP_PANE_OPEN: "0",
+});
+
 test("launch.mjs --browser starts one detached bridge, reuses it, and --close stops it", { timeout: 60000 }, async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
-  // Every platform's temp variable; MAP_PANE_OPEN=0 opens no real browser.
-  const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: "", MAP_PANE_OPEN: "0" };
+  const env = launchEnv(tmp);
   const launch = (flag) => run(process.execPath, [LAUNCH, flag], { env });
   const state = join(tmp, `map-pane-${ownerId()}`, "browser.json");
   t.after(() => cleanUp(tmp));
@@ -98,7 +101,7 @@ test("launch.mjs --browser starts one detached bridge, reuses it, and --close st
 
 test("parallel --browser calls start one bridge, and --close leaves none", { timeout: 60000 }, async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
-  const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: "", MAP_PANE_OPEN: "0" };
+  const env = launchEnv(tmp);
   const infoOf = (url) => fetch(new URL("/api/info", url)).then((r) => r.json());
   let urls = [];
   t.after(() => cleanUp(tmp));
@@ -130,7 +133,7 @@ test("a silent bridge makes discovery fail promptly without starting a second br
     rmSync(tmp, { recursive: true, force: true });
   });
   await once(server, "listening");
-  const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: socket, MAP_PANE_OPEN: "0" };
+  const env = launchEnv(tmp, socket);
   await assert.rejects(run(process.execPath, [LAUNCH, "--browser"], { env, timeout: 10000 }), {
     code: 1,
     stderr: new RegExp(`could not check for a running bridge at ${RegExp.escape(socket)}:.*timeout`, "i"),
@@ -144,7 +147,7 @@ test("a bridge that drops the connection counts as gone, and --browser starts it
   const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
   const socket = IS_WINDOWS ? windowsPipe(process.pid, "reset") : join(tmp, "reset.sock");
   const server = droppingServer().listen(socket);
-  const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: socket, MAP_PANE_OPEN: "0" };
+  const env = launchEnv(tmp, socket);
   t.after(async () => {
     server.close();
     cleanUp(tmp);
@@ -169,13 +172,13 @@ test("--info skips a newer socket that drops the connection and finds the older 
     newer.close();
     rmSync(tmp, { recursive: true, force: true });
   });
-  const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: "" };
+  const env = launchEnv(tmp);
   assert.equal(JSON.parse((await run(process.execPath, [COMMAND, "--info"], { env })).stdout).url, "older");
 });
 
 test("parallel panes and --browser calls share one bridge", { timeout: 60000 }, async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
-  const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: "", MAP_PANE_OPEN: "0" };
+  const env = launchEnv(tmp);
   // Preloaded into the pane: no Chrome and no terminal. It writes its URL to a file and ends when the file is gone.
   const preload = join(tmp, "fake-pane.mjs");
   writeFileSync(preload, `import { existsSync, writeFileSync } from "node:fs";
@@ -227,7 +230,7 @@ if (process.argv[1]?.endsWith("pane.mjs")) {
 
 test("the bridge refuses /shutdown and hides its socket over TCP", { timeout: 30000 }, async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
-  const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: "", MAP_PANE_OPEN: "0" };
+  const env = launchEnv(tmp);
   const { url } = JSON.parse((await run(process.execPath, [LAUNCH, "--browser"], { env })).stdout);
   t.after(() => cleanUp(tmp));
   // Even with the bridge key: shutdown is for the socket only.
@@ -243,7 +246,7 @@ test("the bridge refuses /shutdown and hides its socket over TCP", { timeout: 30
 test("--browser fails and leaves no bridge when the bridge has no command socket", { timeout: 60000 }, async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
   t.after(() => cleanUp(tmp));
-  const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: "", MAP_PANE_OPEN: "0" };
+  const env = launchEnv(tmp);
   // Preloaded into the bridge: listening on a socket or pipe fails; the TCP port works.
   const preload = join(tmp, "no-socket.mjs");
   writeFileSync(preload, `import net from "node:net";
@@ -263,7 +266,7 @@ net.Server.prototype.listen = function (...args) {
 
 test("the launcher drops a registry file only when its pipe is gone", { timeout: 60000, skip: !IS_WINDOWS && "Windows only" }, async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
-  const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: "", MAP_PANE_OPEN: "0" };
+  const env = launchEnv(tmp);
   // A live pipe that drops each connection: an error, but not a bridge that is gone.
   const live = windowsPipe(1, `test-${process.pid}`);
   const server = net.createServer((socket) => socket.destroy());

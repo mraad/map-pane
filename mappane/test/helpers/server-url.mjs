@@ -53,6 +53,3 @@ export function serverReady(child, { socket = false, allowDown = false, timeout 
     child.on("close", onClose);
   });
 }
-
-// The page URL (with its key): what a browser opens.
-export const serverUrl = (child, timeout = 5000) => serverReady(child, { timeout }).then(({ page }) => page);

@@ -107,7 +107,7 @@ and set its socket, `<Node tmpdir>/map-pane-<uid>/command-<server-pid>.sock`, on
 ## Run JavaScript
 
 Use `js` only when no command above does the job: feature queries and statistics, a renderer computed from
-the data, popups, client-side layers, geometry operations. The map runs ArcGIS Maps SDK for JavaScript 5.2.
+the data, popups, client-side layers, geometry operations. The map runs ArcGIS Maps SDK for JavaScript 6.0.
 
 - The code is the body of an async function: top-level `await` and `return` work. In scope: `view` (MapView),
   `map` (its Map), `layerId` (the id for a layer this code adds), `signal` (aborts at the deadline).

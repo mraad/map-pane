@@ -115,30 +115,37 @@ export function validateGoTo(input) {
   return input;
 }
 
+export const URL_LAYERS = Object.freeze({
+  "map-service": "map-image",
+  "feature-service": "feature",
+  geojson: "geojson",
+  parquet: "parquet",
+});
+
 export function parseCommand(text) {
   const [, command, value = ""] = text.trim().match(/^(\S+)(?:\s+([\s\S]*))?$/) ?? [];
   if (["extent", "clear", "basemap", "login"].includes(command) && !value) return { command };
-  if (command === "zoom") return value.trim() ? { command, value: value.trim() } : { command };
+  if (command === "zoom") return value ? { command, value } : { command };
   if (command === "go_to") {
     const [, mode, target = ""] = value.match(/^(?:--)?(location|coordinate)(?:\s+([\s\S]+))?$/) ?? [];
-    if (mode === "location") return validateGoTo({ command, mode, location: target.trim() });
+    if (mode === "location") return validateGoTo({ command, mode, location: target });
     if (mode === "coordinate") {
-      const parts = target.trim().split(/\s+/);
+      const parts = target.split(/\s+/);
       if (parts.length < 2 || parts.length > 3) throw new Error("go_to coordinate needs latitude longitude [zoom]");
       const [latitude, longitude, zoom] = parts.map(Number);
       return validateGoTo({ command, mode, latitude, longitude, ...(zoom !== undefined && { zoom }) });
     }
     throw new Error("go_to needs location or coordinate");
   }
-  if (["remove", "update-layer"].includes(command) && value.trim()) return { command, layer: value.trim() };
+  if (["remove", "update-layer"].includes(command) && value) return { command, layer: value };
   if (command === "reorder") {
     // The position comes last, so a title may contain spaces. Index 0 is the bottom layer.
-    const [, layer, position] = value.trim().match(/^(.+?)\s+(top|bottom|\d+)$/) ?? [];
+    const [, layer, position] = value.match(/^(.+?)\s+(top|bottom|\d+)$/) ?? [];
     if (!layer) throw new Error("reorder needs a layer id or title, then top, bottom or an index (0 is the bottom)");
     return { command, layer, position: /^\d+$/.test(position) ? Number(position) : position };
   }
   if (command === "screenshot" && value) return { command, file: value };
-  if (command === "save-webmap" && value.trim()) return { command, title: value.trim() };
+  if (command === "save-webmap" && value) return { command, title: value };
   if (command === "basemap" && value === "list") return { command, list: true };
   if (command === "basemap" && value && !/\s/.test(value)) {
     if (!Object.values(BASEMAPS).some((ids) => ids.includes(value)) && !ITEM_ID.test(value)) {
@@ -146,14 +153,14 @@ export function parseCommand(text) {
     }
     return { command, value };
   }
-  if (["map-service", "feature-service", "geojson", "parquet"].includes(command) && value && !/\s/.test(value)) {
+  if (Object.hasOwn(URL_LAYERS, command) && value && !/\s/.test(value)) {
     return { command, url: httpUrl(value) };
   }
   if (command === "geopackage" && value) {
     const [, url, table] = value.match(/^(\S+)(?:\s+([\s\S]+))?$/);
     return { command, url: httpUrl(url), ...(table && { table }) };
   }
-  if (command === "js" && value.trim()) return { command, code: value };
+  if (command === "js" && value) return { command, code: value };
   if (command === "graphics" && value) return { command, data: JSON.parse(value) };
   throw new Error(`Expected a command:\n${HELP}`);
 }
