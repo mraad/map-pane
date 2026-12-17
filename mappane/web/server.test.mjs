@@ -53,6 +53,7 @@ const cmd = (op, args = {}, port = PORT) => call('POST', '/cmd', { body: { op, a
 function page({ port = PORT, lastEventId, answer = () => ({ ok: true, result: {} }) } = {}) {
   const messages = []
   const ids = []
+  const syncs = []
   let connected
   const ready = new Promise(resolve => { connected = resolve })
   const headers = { host: `127.0.0.1:${port}`, ...(lastEventId ? { 'last-event-id': lastEventId } : {}) }
@@ -67,12 +68,13 @@ function page({ port = PORT, lastEventId, answer = () => ({ ok: true, result: {}
         const block = buffer.slice(0, end)
         buffer = buffer.slice(end + 2)
         const data = /^data: (.*)$/m.exec(block)
+        if (block.startsWith('event: sync')) syncs.push(JSON.parse(data[1]))
         if (!data || /^event: /m.test(block)) continue // only unnamed events are commands, as in EventSource.onmessage
         const message = JSON.parse(data[1])
         messages.push(message)
         ids.push(/^id: (.*)$/m.exec(block)?.[1])
         if (message.id != null && !message.replay) {
-          Promise.resolve(answer(message)).then(reply => reply && call('POST', '/ack', { body: { id: message.id, tab: message.tab, ...reply }, port }))
+          Promise.resolve(answer(message)).then(reply => reply && call('POST', '/ack', { body: { id: message.id, tab: message.tab, loginId: message.op === 'login' ? message.id : undefined, ...reply }, port }))
         }
       }
     })
@@ -83,7 +85,7 @@ function page({ port = PORT, lastEventId, answer = () => ({ ok: true, result: {}
   const until = async check => {
     for (let i = 0; i < 200 && !check(); i++) await sleep(10)
   }
-  return { messages, ids, ready, until, close: () => req.destroy() }
+  return { messages, ids, syncs, ready, until, close: () => req.destroy() }
 }
 
 // Runs first: no page is connected yet.
@@ -137,10 +139,16 @@ test('a local path is refused when it is no file, and served under a random URL 
   const path = join(mkdtempSync(join(tmpdir(), 'bridge-')), 'data.parquet')
   writeFileSync(path, '0123456789')
   assert.equal((await cmd('add_layer', { type: 'parquet', path })).status, 200)
-  const { url } = tab.messages.at(-1).args
-  assert.match(url, /^\/files\/[0-9a-f-]{36}\/data\.parquet$/)
+  const original = tab.messages.at(-1).args.url
+  assert.match(original, /^\/files\/[0-9a-f-]{36}\/data\.parquet$/)
   assert.equal(tab.messages.at(-1).args.path, undefined, 'the page never sees the local path')
 
+  await call('POST', '/clear')
+  assert.equal((await call('GET', original)).status, 404)
+  assert.equal(readFileSync(path, 'utf8'), '0123456789')
+  await cmd('add_layer', { type: 'parquet', path })
+  const { url } = tab.messages.at(-1).args
+  assert.notEqual(url, original)
   assert.equal((await call('GET', url)).text, '0123456789')
   const head = await call('HEAD', url)
   assert.equal(head.headers['content-length'], '10')
@@ -282,26 +290,35 @@ test('the first page that succeeds answers, even when another page failed first'
 })
 
 test('save_webmap runs on one page and never fails over after an error or disconnect', async t => {
+  const own = await startBridge()
+  t.after(() => stopBridge(own))
+  const { port } = own
+  const save = title => cmd('save_webmap', { title }, port)
   let outcome = 'success'
-  const first = page({ answer: m => {
+  const first = page({ port, answer: m => {
     if (m.op !== 'save_webmap') return { ok: true }
     if (outcome === 'disconnect') { first.close(); return undefined }
     return outcome === 'success' ? { ok: true, result: { id: 'one-item' } } : { ok: false, error: 'save failed' }
   } })
-  const second = page()
-  t.after(() => { first.close(); second.close() })
-  await first.until(() => first.messages.length)
-  await second.until(() => second.messages.length)
-  const saved = await cmd('save_webmap', { title: 'One item' })
+  await first.ready
+  t.after(() => first.close())
+  assert.match((await save('Signed out')).error, /needs a sign-in/)
+  await cmd('login', { token: 'test' }, port)
+  const second = page({ port })
+  t.after(() => second.close())
+  await second.until(() => second.syncs.length)
+  const { loginId } = second.messages.find(m => m.op === 'login')
+  await call('POST', '/ack', { port, body: { tab: second.syncs[0].tab, loginId, ok: true } })
+  const saved = await save('One item')
   assert.equal(saved.status, 200)
   assert.equal(saved.result.id, 'one-item')
   outcome = 'failure'
-  assert.equal((await cmd('save_webmap', { title: 'Failed item' })).error, 'save failed')
+  assert.equal((await save('Failed item')).error, 'save failed')
   outcome = 'disconnect'
-  const closed = await cmd('save_webmap', { title: 'Uncertain item' })
+  const closed = await save('Uncertain item')
   assert.equal(closed.status, 422)
   assert.match(closed.error, /target map page closed/)
-  await cmd('extent')
+  await cmd('extent', {}, port)
   await second.until(() => second.messages.some(m => m.op === 'extent'))
   assert.ok(second.messages.some(m => m.op === 'extent'), 'the other page remains connected')
   assert.equal(second.messages.filter(m => m.op === 'save_webmap').length, 0)
@@ -354,6 +371,16 @@ test('a slow GeoPackage and a quick command get increasing delivery ids and reco
   await cmd('extent')
   await fresh.until(() => fresh.messages.some(m => m.op === 'extent'))
   assert.equal(fresh.messages.filter(m => m.op === 'graphics').length, 1)
+  arrived = new Promise(resolve => { accepted = resolve })
+  const cleared = cmd('geopackage', { url: downloadUrl })
+  await arrived
+  await call('POST', '/clear')
+  respond()
+  assert.match((await cleared).error, /cleared during preparation/)
+  const later = page()
+  t.after(() => later.close())
+  await later.until(() => later.syncs.length)
+  assert.ok(!later.messages.some(m => m.op === 'graphics'))
 })
 
 test('a page that failed and then closed does not decide for a page that has not answered yet', async t => {
@@ -464,7 +491,7 @@ test('a page that opens after a login gets the login first, then the log', async
   assert.deepEqual(back.messages.map(m => m.op), ['login', 'set_basemap'])
   assert.equal(back.messages[0].args.token, 'T2')
   back.close()
-  // A page that connects while T3 is pending is no target: it gets T2, then a command after T3.
+  // A page that joins during T3 gets T2 first, then T3 as soon as it succeeds.
   const login = cmd('login', { token: 'T3' }, own.port)
   await first.until(() => first.messages.some(m => m.args?.token === 'T3'))
   const mid = page({ port: own.port })
@@ -474,12 +501,50 @@ test('a page that opens after a login gets the login first, then the log', async
   assert.equal((await login).status, 200)
   await cmd('set_basemap', { basemap: 'topo' }, own.port)
   await mid.until(() => mid.messages.some(m => m.args?.basemap === 'topo'))
-  assert.deepEqual(mid.messages.filter(m => m.op === 'login').map(m => m.args.token), ['T2'])
+  assert.deepEqual(mid.messages.filter(m => m.op === 'login').map(m => m.args.token), ['T2', 'T3'])
+  first.close()
+  await sleep(50)
+  assert.match((await cmd('save_webmap', {}, own.port)).error, /confirmed/)
+  const { tab } = mid.syncs.at(-1)
+  const { loginId } = mid.messages.find(m => m.args?.token === 'T3')
+  await call('POST', '/ack', { port: own.port, body: { tab, loginId, ok: true } })
+  assert.equal((await cmd('save_webmap', {}, own.port)).status, 200)
   mid.close()
   const again = page({ port: own.port, lastEventId: mid.ids.at(-1) })
   t.after(() => again.close())
-  await again.until(() => again.messages.some(m => m.op === 'login'))
-  assert.equal(again.messages.find(m => m.op === 'login')?.args.token, 'T3', 'a reconnecting page gets the login it missed')
+  await again.until(() => again.syncs.length)
+  assert.ok(!again.messages.some(m => m.op === 'login'), 'the page already got T3')
+})
+
+test('a failed login replay retries on reconnect without repeating the layers', async t => {
+  const own = await startBridge()
+  t.after(() => stopBridge(own))
+  const { port } = own
+  const first = page({ port })
+  t.after(() => first.close())
+  await first.ready
+  await cmd('login', { token: 'test' }, port)
+  await cmd('add_graphic', { geometry: { type: 'Point', coordinates: [1, 2] } }, port)
+  first.close()
+
+  const failed = page({ port })
+  t.after(() => failed.close())
+  await failed.until(() => failed.syncs.length)
+  const { tab, loginId } = failed.messages.find(m => m.op === 'login')
+  assert.equal(tab, failed.syncs[0].tab)
+  const cursor = failed.ids.at(-1)
+  assert.equal(cursor.split(':')[2], '0', 'already delivered events must not claim login success')
+  await call('POST', '/ack', { port, body: { tab, loginId, ok: false, error: 'refresh failed' } })
+  assert.match((await cmd('save_webmap', {}, port)).error, /confirmed/)
+  failed.close()
+
+  const back = page({ port, lastEventId: cursor })
+  t.after(() => back.close())
+  await back.until(() => back.syncs.length)
+  assert.deepEqual(back.messages.map(m => m.op), ['login'])
+  assert.equal(back.messages[0].loginId, loginId)
+  await call('POST', '/ack', { port, body: { tab: back.syncs[0].tab, loginId, ok: true } })
+  assert.equal((await cmd('save_webmap', {}, port)).status, 200)
 })
 
 test('two reconnects retain the login cursor without replaying the same login', async t => {
@@ -555,7 +620,8 @@ test('/clear empties the map: open pages reset, and a page that reconnects with 
   await watching.until(() => watching.messages.some(m => m.op === 'add_layer'))
   watching.messages.length = 0
   // The page reports its layers, as a real one does after a command.
-  await call('POST', '/state', { body: { state: { layers: [{ id: 'L1', title: 'Graphics', type: 'graphics', count: 1 }], center: [7, 8], zoom: 6 } } })
+  await watching.until(() => watching.syncs.length)
+  await call('POST', '/state', { body: { stateId: Number(lastId.split(':')[1]), state: { layers: [{ id: 'L1', title: 'Graphics', type: 'graphics', count: 1 }], center: [7, 8], zoom: 6 } } })
 
   assert.equal((await call('POST', '/clear', { headers: { 'x-map-pane-token': '' } })).status, 403, 'the token is required')
   assert.equal(JSON.parse((await call('GET', '/state')).text).layers.length, 1, 'a refused clear changes nothing')
@@ -632,4 +698,36 @@ test('inline GeoJSON of a layer every page refused is no longer served', async (
   assert.match(url, /^\/files\/.+\.geojson$/)
   assert.equal((await call('GET', url)).status, 404)
   refusing.close()
+})
+
+test('late answers and manual reports cannot replace newer state', async t => {
+  const fast = page({ answer: m => ({ ok: true, state: { layers: [m.id] } }) })
+  const slow = page({ answer: () => null })
+  t.after(() => { fast.close(); slow.close() })
+  await Promise.all([fast.ready, slow.ready])
+  await cmd('extent')
+  const latest = await cmd('extent')
+  await slow.until(() => slow.messages.some(m => m.op === 'extent'))
+  const { id, tab } = slow.messages.find(m => m.op === 'extent')
+  const state = { layers: [id] }
+  await call('POST', '/ack', { body: { id, tab, ok: true, state } })
+  await call('POST', '/state', { body: { stateId: id, state } })
+  assert.deepEqual(JSON.parse((await call('GET', '/state')).text), latest.state)
+  await call('POST', '/clear')
+  await call('POST', '/state', { body: { stateId: id + 1, state } })
+  assert.deepEqual(JSON.parse((await call('GET', '/state')).text).layers, [])
+})
+
+test('a page that skipped pending JavaScript cannot delay its error', async t => {
+  const original = page({ answer: () => null })
+  t.after(() => original.close())
+  await original.ready
+  const running = cmd('run_js', { code: 'throw Error()' })
+  await original.until(() => original.messages.some(m => m.op === 'run_js'))
+  const { id, tab } = original.messages.at(-1)
+  const fresh = page()
+  t.after(() => fresh.close())
+  await fresh.ready
+  await call('POST', '/ack', { body: { id, tab, ok: false, error: 'script failed' } })
+  assert.equal((await running).error, 'script failed')
 })

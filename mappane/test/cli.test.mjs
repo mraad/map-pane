@@ -65,7 +65,7 @@ async function page(t) {
   };
   const reply = async (message, result, error) => {
     const res = await fetch(`${url}ack?k=test-token`, { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify(error ? { id: message.id, tab: message.tab, ok: false, error } : { id: message.id, tab: message.tab, ok: true, result }) });
+      body: JSON.stringify(error ? { id: message.id, tab: message.tab, ok: false, error } : { id: message.id, tab: message.tab, loginId: message.op === "login" ? message.id : undefined, ok: true, result }) });
     assert.equal(res.status, 200);
   };
   return { next, reply };
@@ -176,7 +176,6 @@ test("CLI verbs become bridge ops; results and page errors come back", { timeout
     [["parquet", "https://example.com/cities.parquet"], { op: "add_layer", args: { type: "parquet", url: "https://example.com/cities.parquet", zoomTo: false } }],
     [["graphics", file, "--title", "Points"], { op: "graphics", args: { data, title: "Points" } }],
     [["graphics", "-", "--title", "Piped"], { op: "graphics", args: { data, title: "Piped" } }, JSON.stringify(data)],
-    [["save-webmap", "My map"], { op: "save_webmap", args: { title: "My map" } }],
     [["js", "return view.zoom", "--read-only", "--timeout", "5000"], { op: "run_js", args: { code: "return view.zoom", timeoutMs: 5000, readOnly: true } }],
     [["js", "map.removeAll()"], { op: "run_js", args: { code: "map.removeAll()" } }],
     [["js", script, "--read-only"], { op: "run_js", args: { code: "return 1", readOnly: true } }],
@@ -300,6 +299,8 @@ test("CLI login runs PKCE against the portal, hands the token to the page, never
   assert.deepEqual([params.get("client_id"), params.get("response_type"), params.get("redirect_uri"), params.get("code_challenge_method")],
     ["cid", "code", redirect, "S256"]);
   challenge = params.get("code_challenge");
+  const newer = await startBridge();
+  t.after(() => newer.kill());
   assert.equal((await fetch(`${redirect}?code=the-code&state=${params.get("state")}`)).status, 200);
   const login = await map.next();
   assert.equal(login.op, "login");
@@ -347,6 +348,24 @@ function arcctlDir(session, mode = 0o600) {
 }
 const hour = () => new Date(Date.now() + 3_600_000).toISOString();
 
+test("arcctl refuses redirects before forwarding either credential", async (t) => {
+  const other = await arcctlPortal(t);
+  const portal = http.createServer((req, res) => res.writeHead(307, { location: other.url + req.url }).end());
+  await new Promise((ok) => portal.listen(0, "127.0.0.1", ok));
+  t.after(() => portal.close());
+  for (const expires_at of [hour(), new Date(0).toISOString()]) {
+    const dir = arcctlDir({ token: "ARCCTL-TOKEN", portal: `http://127.0.0.1:${portal.address().port}`, expires_at, refresh_token: "R", client_id: "cid" });
+    const previous = process.env.ARCCTL_CONFIG_DIR;
+    process.env.ARCCTL_CONFIG_DIR = dir;
+    try { await assert.rejects(arcctlSession(), /fetch failed/); }
+    finally {
+      if (previous === undefined) delete process.env.ARCCTL_CONFIG_DIR;
+      else process.env.ARCCTL_CONFIG_DIR = previous;
+    }
+  }
+  assert.deepEqual(other.requests, []);
+});
+
 test("CLI login --arcctl hands arcctl's saved session to the page, never prints it, never writes the file", { timeout: 10_000 }, async (t) => {
   const map = await page(t);
   const portal = await arcctlPortal(t);
@@ -361,6 +380,13 @@ test("CLI login --arcctl hands arcctl's saved session to the page, never prints 
   await map.reply(login, { user: "u1" });
   assert.equal(await run.exited, 0, run.err());
   assert.doesNotMatch(run.out() + run.err(), /ARCCTL-TOKEN|"R"/);
+  const save = cli(["save-webmap", "My map"]);
+  const message = await map.next();
+  assert.equal(message.op, "save_webmap");
+  assert.equal(message.loginId, login.id);
+  assert.deepEqual(message.args, { title: "My map" });
+  await map.reply(message, { id: "saved" });
+  assert.equal(await save.exited, 0, save.err());
   assert.deepEqual(portal.requests.map((r) => r.url), ["/sharing/rest/community/self"], "a fresh token is not renewed; the token is in the body, not the URL");
   assert.deepEqual(readFileSync(join(dir, "config.json")), before);
 });

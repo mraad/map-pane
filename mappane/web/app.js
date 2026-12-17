@@ -378,15 +378,21 @@ const post = (path, body) =>
 
 // One command at a time, in the order sent: a replay must rebuild the map exactly.
 let queue = Promise.resolve()
-async function handle({ id, op, args, layerId, replay, tab, expiresAt }, at) {
+let stateId = 0
+let activeLoginId
+async function handle({ id, op, args, layerId, replay, tab, expiresAt, loginId = id, stateId: resetId }, at) {
+  stateId = resetId ?? id ?? stateId
+  const answer = { id, tab, ...(op === 'login' && { loginId }) }
   try {
+    if (op === 'save_webmap' && loginId !== activeLoginId) throw new Error('Sign-in changed. Run login again before saving.')
     if (!ops[op]) throw new Error(`unknown op: ${op}`)
     const result = await ops[op](args ?? {}, { layerId, replay, at, expiresAt })
-    // A replay is not answered: the bridge waits for no one, and one /state follows the whole replay.
-    if (id != null && !replay) await post('/ack', { id, tab, ok: true, result })
+    if (op === 'login') activeLoginId = loginId
+    // The sync event confirms a replayed login after the queue drains.
+    if (id != null && !replay) await post('/ack', { ...answer, ok: true, result })
   } catch (err) {
     if (replay) console.warn(`replay of ${op} failed:`, err)
-    else if (id != null) await post('/ack', { id, tab, ok: false, error: String(err?.message ?? err) })
+    if (replay ? op === 'login' : id != null) await post('/ack', { ...answer, ok: false, error: String(err?.message ?? err) })
   }
 }
 
@@ -399,6 +405,13 @@ events.onerror = () => { badge.className = 'down'; badge.textContent = KEY ? 'ma
 // A failed /ack post (bridge restarting) must not stop the queue for every later command.
 // While commands run, the page reports nothing by itself: a half-done replay is not the map state.
 let busy = 0
+events.addEventListener('sync', msg => {
+  const sync = JSON.parse(msg.data)
+  queue = queue.then(async () => {
+    stateId = Math.max(stateId, sync.stateId)
+    if (activeLoginId) await post('/ack', { tab: sync.tab, loginId: activeLoginId, ok: true })
+  }).catch(err => console.warn('login confirmation failed:', err))
+})
 events.onmessage = msg => {
   const command = JSON.parse(msg.data)
   const at = performance.now() // run_js counts its deadline from here
@@ -410,6 +423,6 @@ events.onmessage = msg => {
 }
 // Tell the bridge when the user pans or changes layers by hand.
 let timer
-const report = () => { clearTimeout(timer); timer = setTimeout(() => busy || post('/state', {}), 500) }
+const report = () => { clearTimeout(timer); timer = setTimeout(() => busy || post('/state', { stateId }), 500) }
 reactiveUtils.watch(() => view.stationary, s => s && report())
 map.layers.on('change', report)

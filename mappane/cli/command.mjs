@@ -166,7 +166,7 @@ async function signIn({ portalUrl, clientId, redirectUri }) {
       if (process.env.MAP_PANE_OPEN !== "0" && (process.platform === "darwin" || IS_WINDOWS)) openUrl(authorize);
     });
   });
-  const response = await fetch(`${portal}/sharing/rest/oauth2/token`, { method: "POST", body: new URLSearchParams({
+  const response = await fetch(`${portal}/sharing/rest/oauth2/token`, { method: "POST", redirect: "error", body: new URLSearchParams({
     grant_type: "authorization_code", client_id: clientId, code, code_verifier: verifier, redirect_uri: redirectUri, f: "json",
   }) });
   const token = await response.json().catch(() => ({}));
@@ -197,7 +197,7 @@ export async function arcctlSession({ portalUrl } = {}) {
   // Never send arcctl's token to a portal other than the one that issued it.
   if (portalUrl && portalRoot(portalUrl) !== portal) throw new Error(`The arcctl session is for ${portal}, not ${portalUrl}`);
   const post = async (path, form) => {
-    const response = await fetch(`${portal}/sharing/rest/${path}`, { method: "POST", body: new URLSearchParams({ ...form, f: "json" }) });
+    const response = await fetch(`${portal}/sharing/rest/${path}`, { method: "POST", redirect: "error", body: new URLSearchParams({ ...form, f: "json" }) });
     const reply = await response.json().catch(() => ({}));
     if (reply.error || !response.ok) throw new Error(`${path} failed: ${reply.error?.message ?? reply.error_description ?? `HTTP ${response.status}`}`);
     return reply;
@@ -283,10 +283,14 @@ export async function run(argv, { stdin = process.stdin, socket } = {}) {
   // The page cannot write files: the bridge writes the screenshot PNG, and the CLI copies it to `file`.
   // login flags configure the sign-in here; they are not sent to the page.
   const { file, ...command } = name === "--info" ? {} : { ...parseCommand(`${name} ${text}`), ...(name === "login" ? {} : options) };
-  const map = connect({ socket });
+  let map = connect({ socket });
   if (name === "--info") return map.info();
   if (command.command === "clear") return map.clear();
   if (command.command === "login") {
+    // Keep the same bridge through the browser round trip, even if a newer map opens.
+    const target = (await map.info()).socket;
+    if (!target) throw new Error("The map has no command socket");
+    map = connect({ socket: target });
     await map.command(toOp({ command: "extent" })); // Fail before the sign-in if no map is ready.
     if (options.arcctl) Object.assign(command, await arcctlSession({ portalUrl: options["portal-url"] || process.env.MAP_PANE_PORTAL_URL }));
     else Object.assign(command, await signIn({

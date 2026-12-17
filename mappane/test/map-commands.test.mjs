@@ -53,10 +53,12 @@ test("graphics preserve properties while assigning unique safe field names", asy
   const properties = { "a-b": 1, "a b": 2, __oid: 3, "1st": 4, "": 5, absent: null };
   const original = structuredClone(properties);
   await addGraphics({ map: { addMany: (value) => { layers = value; } } }, {
-    data: { type: "Feature", properties, geometry: { type: "Point", coordinates: [1, 2] } },
+    data: { type: "FeatureCollection", features: [properties, { "a-b": 7 }].map((properties) =>
+      ({ type: "Feature", properties, geometry: { type: "Point", coordinates: [1, 2] } })) },
   });
   assert.deepEqual(layers[0].fields.map(({ name }) => name), ["__oid", "a_b", "a_b_", "__oid_", "_1st", "field"]);
   assert.deepEqual(layers[0].source[0].attributes, { __oid: 1, a_b: 1, a_b_: 2, __oid_: 3, _1st: 4, field: 5 });
+  assert.deepEqual(layers[0].source[1].attributes, { __oid: 2, a_b: 7 });
   assert.deepEqual(properties, original);
 });
 
@@ -142,7 +144,8 @@ test("a login that arrives expired renews the token before it answers; a renewal
   const identity = { registerToken: ({ token }) => registered.push(token) };
   let answer = { access_token: "new", expires_in: 3600 };
   let calls = 0;
-  globalThis.fetch = async (url, { body }) => {
+  globalThis.fetch = async (url, { body, redirect }) => {
+    assert.equal(redirect, "error");
     calls++;
     assert.equal(url, "https://portal.example.com/sharing/rest/oauth2/token");
     assert.equal(body.get("refresh_token"), "r");

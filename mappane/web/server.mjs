@@ -55,7 +55,7 @@ const UNLOGGED_OPS = new Set(['go_to', 'screenshot', 'extent', 'zoom', 'login', 
 let epoch = randomUUID().slice(0, 8)
 let log = []
 let nextId = 1
-let clearedThrough = 0
+let stateId = 0
 
 const tabs = new Set()
 // Each page's id: a command carries it to that page, and the page's /ack sends it back.
@@ -63,8 +63,10 @@ const tabIds = new WeakMap()
 let nextTab = 1
 // The last successful login's args (token included): memory only, replayed to each new page.
 let lastLogin
-// The id of the last login each page got, live or replayed.
+// A replay enters the reconnect cursor only after the page confirms it.
 const loginIds = new WeakMap()
+// Delivery alone does not mean that the page successfully registered the token.
+const confirmedLogins = new Map()
 const pending = new Map()
 // Ids of pending commands a page already got in its replay: that page may show them, even after it disconnects.
 const replayed = new Set()
@@ -110,6 +112,17 @@ function toPage(entry, replay) {
 const sse = (res, message) => {
   if (message.op === 'login' && message.id != null) loginIds.set(res, message.id)
   res.write(`${message.id != null ? `id: ${epoch}:${message.id}:${loginIds.get(res) ?? 0}\n` : ''}data: ${JSON.stringify(message)}\n\n`)
+}
+
+function replayLogin(tab) {
+  if (!lastLogin || (loginIds.get(tab) ?? 0) >= lastLogin.id) return false
+  sse(tab, { op: 'login', args: lastLogin.args, loginId: lastLogin.id, tab: tabIds.get(tab), replay: true })
+  return true
+}
+
+// After the queue drains, a reconnecting page confirms the login it actually applied.
+function syncPage(tab) {
+  tab.write(`event: sync\ndata: ${JSON.stringify({ tab: tabIds.get(tab), stateId })}\n\n`)
 }
 
 const body = async req => {
@@ -216,10 +229,8 @@ const handler = async (req, res) => {
       // Before the log: a logged basemap style or portal layer needs the token to replay.
       const loginId = Number(lastLoginId)
       if (isKnown && Number.isSafeInteger(loginId) && loginId > 0 && loginId < nextId) loginIds.set(res, loginId)
-      if (lastLogin && (loginIds.get(res) ?? 0) < lastLogin.id) {
-        loginIds.set(res, lastLogin.id)
-        sse(res, { op: 'login', args: lastLogin.args, replay: true })
-      }
+      tabIds.set(res, nextTab++)
+      replayLogin(res)
       // Ids increase in delivery order, with gaps for read-only and failed commands.
       let start = 0
       let end = isKnown ? log.length : 0
@@ -238,9 +249,10 @@ const handler = async (req, res) => {
       }
       if (!isKnown && state.center) sse(res, { op: 'go_to', args: { center: state.center, zoom: state.zoom }, replay: true })
       tabs.add(res)
-      tabIds.set(res, nextTab++)
+      syncPage(res)
       req.on('close', () => {
         tabs.delete(res)
+        confirmedLogins.delete(tabIds.get(res))
         for (const recheck of [...pending.values()]) recheck()
       })
       return
@@ -268,12 +280,27 @@ const handler = async (req, res) => {
     }
     if (req.method === 'GET' && route === '/state') return json(res, 200, snapshot())
     if (req.method === 'POST' && route === '/state') {
-      state = (await body(req)).state ?? state
+      const report = await body(req)
+      if (report.state && Number.isSafeInteger(report.stateId) && report.stateId >= stateId && report.stateId < nextId) {
+        stateId = report.stateId
+        state = report.state
+      }
       return json(res, 200, { ok: true })
     }
     if (req.method === 'POST' && route === '/ack') {
       const ack = await body(req)
-      if (ack.state && ack.id > clearedThrough) state = ack.state
+      if (ack.ok && ack.state && Number.isSafeInteger(ack.id) && ack.id > stateId && ack.id < nextId) {
+        stateId = ack.id
+        state = ack.state
+      }
+      if (ack.loginId) {
+        const tab = [...tabs].find(tab => tabIds.get(tab) === ack.tab)
+        const replay = ack.id == null && ack.loginId === lastLogin?.id && (loginIds.get(tab) ?? 0) <= ack.loginId
+        if (tab && (replay || loginIds.get(tab) === ack.loginId)) {
+          if (ack.ok) confirmedLogins.set(ack.tab, ack.loginId)
+          loginIds.set(tab, confirmedLogins.get(ack.tab))
+        }
+      }
       pending.get(ack.id)?.(ack)
       return json(res, 200, { ok: true })
     }
@@ -287,22 +314,29 @@ const handler = async (req, res) => {
       // Inline GeoJSON files belong to the cleared layers; screenshots in the same folder stay.
       for (const entry of log) forget(entry.args.path)
       log = []
-      clearedThrough = nextId - 1
+      files.clear()
+      fileKeys.clear()
+      stateId = nextId++
       epoch = randomUUID().slice(0, 8)
       state = { ...state, layers: [] }
       // Sent as a replay: the page posts its state once the reset has run.
-      for (const tab of tabs) sse(tab, { op: 'reset', replay: true })
+      for (const tab of tabs) sse(tab, { op: 'reset', replay: true, stateId })
       return json(res, 200, { ok: true, state: snapshot() })
     }
     if (req.method === 'POST' && route === '/cmd') {
       const cmd = await body(req)
       if (typeof cmd.op !== 'string') return json(res, 400, { ok: false, error: 'op missing' })
       if (!tabs.size) return noPage(res)
+      const startedIn = epoch
       let entry
       try {
         entry = await prepare(cmd)
       } catch (err) {
         return json(res, 400, { ok: false, error: err.message, state: snapshot() })
+      }
+      if (epoch !== startedIn) {
+        forget(entry.args.path)
+        return json(res, 422, { ok: false, error: 'Map cleared during preparation', state: snapshot() })
       }
       if (!tabs.size) {
         forget(entry.args.path)
@@ -315,7 +349,13 @@ const handler = async (req, res) => {
       // Logged before it is sent, so a page that connects meanwhile gets it in its replay.
       if (isLogged) log.push(entry)
       // Saving writes to the portal: never run it on a second page, even if the first fails.
-      const targets = entry.op === 'save_webmap' ? [...tabs].slice(0, 1) : [...tabs]
+      let targets = [...tabs]
+      if (entry.op === 'save_webmap') {
+        if (!lastLogin) return json(res, 422, { ok: false, error: 'save-webmap needs a sign-in. Run bin/map-command login first' })
+        const target = targets.find(tab => confirmedLogins.get(tabIds.get(tab)) === lastLogin.id && loginIds.get(tab) === lastLogin.id)
+        if (!target) return json(res, 422, { ok: false, error: 'No page has confirmed the current sign-in. Wait for login or sign in again.' })
+        targets = [target]
+      }
       const timeout = TIMEOUT_MS[entry.op] ?? DEFAULT_TIMEOUT_MS
       // The first page that succeeds answers; an error answers only when every page failed.
       const ack = await new Promise(resolve => {
@@ -336,7 +376,7 @@ const handler = async (req, res) => {
           }
           // A page that connected later applied a logged command through its replay, which is never answered:
           // it keeps the command open until the timeout, so the log keeps what that page shows.
-          const live = isLogged ? [...tabs] : targets.filter(tab => tabs.has(tab))
+          const live = isLogged && entry.op !== 'run_js' ? [...tabs] : targets.filter(tab => tabs.has(tab))
           if (live.length === 0) settle(firstError ?? { ok: false, error: 'every target map page closed before it answered' })
           else if (firstError && live.every(tab => failed.has(tabIds.get(tab)))) settle(firstError)
         })
@@ -355,6 +395,7 @@ const handler = async (req, res) => {
         )
         // The bridge's own deadline (same clock as the page): run_js must not start or finish after it.
         const message = { ...toPage(entry, false), expiresAt: Date.now() + timeout }
+        if (entry.op === 'save_webmap') message.loginId = lastLogin.id
         for (const tab of targets) sse(tab, { ...message, tab: tabIds.get(tab) })
       })
       // A timed-out command may still finish on a page, and a replayed one may be on a page already:
@@ -368,7 +409,10 @@ const handler = async (req, res) => {
         forget(entry.args.path)
       }
       // Kept in memory only (never in the log or on disk), so a page that opens later is signed in too.
-      if (ack.ok && entry.op === 'login' && (!lastLogin || entry.id > lastLogin.id)) lastLogin = entry
+      if (ack.ok && entry.op === 'login' && (!lastLogin || entry.id > lastLogin.id)) {
+        lastLogin = entry
+        for (const tab of tabs) if (replayLogin(tab)) syncPage(tab)
+      }
       let { result } = ack
       if (ack.ok && cmd.op === 'screenshot' && typeof result?.dataUrl === 'string') {
         const path = join(DATA, `map-${randomUUID()}.png`)
