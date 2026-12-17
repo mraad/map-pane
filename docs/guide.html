@@ -662,7 +662,7 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
     <tr><td><code>geopackage</code></td><td>as <code>graphics</code></td><td>The bridge decodes it in an isolated child process (read-only SQLite) and logs a <code>graphics</code> op.</td></tr>
     <tr><td><code>run_js</code></td><td>yes, except read-only</td><td>Page deadline 30 s (1 to 60 s). Bridge deadline 65 s. Code that no page answered leaves the log.</td></tr>
     <tr><td class="wrap"><code>go_to</code>, <code>screenshot</code>, <code>extent</code>, <code>zoom</code>, <code>save_webmap</code>, <code>get_basemap</code>, <code>list_basemaps</code></td><td>no</td><td>Read the map or move the view.</td></tr>
-    <tr><td><code>login</code></td><td>no</td><td>Carries a token. The bridge keeps the most recently dispatched successful login in memory and sends it to each new page, including pages that opened during sign-in.</td></tr>
+    <tr><td><code>login</code></td><td>no</td><td>Carries a token. The bridge keeps the most recently dispatched successful login in memory and sends it to each new page, including pages that opened during sign-in. If the page cannot apply the sign-in, it reports the error and tries again when it reconnects.</td></tr>
     <tr><td><code>reset</code></td><td>n/a</td><td>Sent by the bridge. Removes all layers and restores the start basemap.</td></tr>
   </tbody>
 </table></div>

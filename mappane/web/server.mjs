@@ -63,7 +63,7 @@ const tabIds = new WeakMap()
 let nextTab = 1
 // The last successful login's args (token included): memory only, replayed to each new page.
 let lastLogin
-// The id of the last login each page got, live or replayed.
+// A replay enters the reconnect cursor only after the page confirms it.
 const loginIds = new WeakMap()
 // Delivery alone does not mean that the page successfully registered the token.
 const confirmedLogins = new Map()
@@ -116,8 +116,7 @@ const sse = (res, message) => {
 
 function replayLogin(tab) {
   if (!lastLogin || (loginIds.get(tab) ?? 0) >= lastLogin.id) return false
-  loginIds.set(tab, lastLogin.id)
-  sse(tab, { op: 'login', args: lastLogin.args, loginId: lastLogin.id, replay: true })
+  sse(tab, { op: 'login', args: lastLogin.args, loginId: lastLogin.id, tab: tabIds.get(tab), replay: true })
   return true
 }
 
@@ -230,6 +229,7 @@ const handler = async (req, res) => {
       // Before the log: a logged basemap style or portal layer needs the token to replay.
       const loginId = Number(lastLoginId)
       if (isKnown && Number.isSafeInteger(loginId) && loginId > 0 && loginId < nextId) loginIds.set(res, loginId)
+      tabIds.set(res, nextTab++)
       replayLogin(res)
       // Ids increase in delivery order, with gaps for read-only and failed commands.
       let start = 0
@@ -249,7 +249,6 @@ const handler = async (req, res) => {
       }
       if (!isKnown && state.center) sse(res, { op: 'go_to', args: { center: state.center, zoom: state.zoom }, replay: true })
       tabs.add(res)
-      tabIds.set(res, nextTab++)
       syncPage(res)
       req.on('close', () => {
         tabs.delete(res)
@@ -296,9 +295,10 @@ const handler = async (req, res) => {
       }
       if (ack.loginId) {
         const tab = [...tabs].find(tab => tabIds.get(tab) === ack.tab)
-        if (tab && loginIds.get(tab) === ack.loginId) {
+        const replay = ack.id == null && ack.loginId === lastLogin?.id && (loginIds.get(tab) ?? 0) <= ack.loginId
+        if (tab && (replay || loginIds.get(tab) === ack.loginId)) {
           if (ack.ok) confirmedLogins.set(ack.tab, ack.loginId)
-          else loginIds.set(tab, confirmedLogins.get(ack.tab))
+          loginIds.set(tab, confirmedLogins.get(ack.tab))
         }
       }
       pending.get(ack.id)?.(ack)

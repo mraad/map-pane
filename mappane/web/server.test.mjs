@@ -516,6 +516,37 @@ test('a page that opens after a login gets the login first, then the log', async
   assert.ok(!again.messages.some(m => m.op === 'login'), 'the page already got T3')
 })
 
+test('a failed login replay retries on reconnect without repeating the layers', async t => {
+  const own = await startBridge()
+  t.after(() => stopBridge(own))
+  const { port } = own
+  const first = page({ port })
+  t.after(() => first.close())
+  await first.ready
+  await cmd('login', { token: 'test' }, port)
+  await cmd('add_graphic', { geometry: { type: 'Point', coordinates: [1, 2] } }, port)
+  first.close()
+
+  const failed = page({ port })
+  t.after(() => failed.close())
+  await failed.until(() => failed.syncs.length)
+  const { tab, loginId } = failed.messages.find(m => m.op === 'login')
+  assert.equal(tab, failed.syncs[0].tab)
+  const cursor = failed.ids.at(-1)
+  assert.equal(cursor.split(':')[2], '0', 'already delivered events must not claim login success')
+  await call('POST', '/ack', { port, body: { tab, loginId, ok: false, error: 'refresh failed' } })
+  assert.match((await cmd('save_webmap', {}, port)).error, /confirmed/)
+  failed.close()
+
+  const back = page({ port, lastEventId: cursor })
+  t.after(() => back.close())
+  await back.until(() => back.syncs.length)
+  assert.deepEqual(back.messages.map(m => m.op), ['login'])
+  assert.equal(back.messages[0].loginId, loginId)
+  await call('POST', '/ack', { port, body: { tab: back.syncs[0].tab, loginId, ok: true } })
+  assert.equal((await cmd('save_webmap', {}, port)).status, 200)
+})
+
 test('two reconnects retain the login cursor without replaying the same login', async t => {
   const own = await startBridge()
   t.after(() => stopBridge(own))

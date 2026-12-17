@@ -388,11 +388,11 @@ async function handle({ id, op, args, layerId, replay, tab, expiresAt, loginId =
     if (!ops[op]) throw new Error(`unknown op: ${op}`)
     const result = await ops[op](args ?? {}, { layerId, replay, at, expiresAt })
     if (op === 'login') activeLoginId = loginId
-    // A replay is not answered: the bridge waits for no one, and one /state follows the whole replay.
+    // The sync event confirms a replayed login after the queue drains.
     if (id != null && !replay) await post('/ack', { ...answer, ok: true, result })
   } catch (err) {
     if (replay) console.warn(`replay of ${op} failed:`, err)
-    else if (id != null) await post('/ack', { ...answer, ok: false, error: String(err?.message ?? err) })
+    if (replay ? op === 'login' : id != null) await post('/ack', { ...answer, ok: false, error: String(err?.message ?? err) })
   }
 }
 
