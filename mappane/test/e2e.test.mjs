@@ -226,8 +226,9 @@ test("URL commands load GeoJSON and GeoPackage into real map layers", async (t) 
   await assert.rejects(command({ command: "geopackage", url: `${base}/missing.gpkg` }), /HTTP 404/);
 });
 
-test("the legend lists added layers and clear removes them but keeps the basemap", async (t) => {
-  const basemap = await evaluate("view.map.basemap.id");
+test("clear removes layers, hides the legend and restores the starting basemap", async (t) => {
+  await command({ command: "basemap", value: "satellite" });
+  assert.equal(await evaluate("view.map.basemap.id"), "satellite");
   assert.ok(await evaluate("view.map.layers.length") > 0, "earlier tests added layers");
   assert.equal(await evaluate(LEGEND_SHOWN), true);
   await until(t, "document.querySelector('arcgis-legend').activeLayerInfos?.some((info) => info.layer.type === 'geojson')", "GeoJSON layer in legend");
@@ -237,7 +238,7 @@ test("the legend lists added layers and clear removes them but keeps the basemap
   assert.ok(count > 0);
   assert.deepEqual((await command({ command: "clear" })).state.layers, []);
   assert.equal(await evaluate("view.map.layers.length"), 0);
-  assert.equal(await evaluate("view.map.basemap.id"), basemap);
+  await until(t, 'view.map.basemap.id === "osm"', "starting basemap restored");
   assert.equal(await evaluate(LEGEND_SHOWN), false);
   await until(t, "document.querySelector('arcgis-legend').activeLayerInfos?.length === 0", "legend cleared");
   await command({ command: "graphics", data: { type: "Point", coordinates: [-77, 39] } });
@@ -251,12 +252,13 @@ test("single-type GeoJSON becomes a FeatureLayer with title, renderer, labels, l
       { minValue: 0, maxValue: 100, symbol: sym("blue") }, { minValue: 100, maxValue: 1000, symbol: sym("red") },
     ] }, labels: { labelExpressionInfo: { expression: "$feature.depth_m" }, symbol: { type: "text", color: "white" } }, data: { type: "FeatureCollection", features: [
     { type: "Feature", properties: { "depth m": 50, tags: ["a"] }, geometry: { type: "Point", coordinates: [3, 61] } },
-    { type: "Feature", properties: { "depth m": 400, tags: null }, geometry: { type: "Point", coordinates: [5, 64] } },
+    { type: "Feature", properties: { "depth m": 400 }, geometry: { type: "Point", coordinates: [5, 64] } },
   ] } });
   assert.deepEqual([layer.type, layer.title, layer.graphics], ["feature", "Depth", 2]);
   const ref = `view.map.findLayerById(${JSON.stringify(layer.id)})`;
   assert.deepEqual(await evaluate(`${ref}.fields.map((f) => [f.name, f.alias, f.type])`),
     [["__oid", "__oid", "oid"], ["depth_m", "depth m", "double"], ["tags", "tags", "string"]]);
+  assert.equal(await evaluate(`${ref}.queryFeatureCount({ where: "tags IS NULL" })`), 1);
   assert.equal(await evaluate(`${ref}.renderer.type`), "class-breaks");
   assert.deepEqual(await evaluate(`${ref}.labelingInfo.map((l) => l.labelExpressionInfo.expression)`), ["$feature.depth_m"]);
   assert.equal(await evaluate(`${ref}.labelsVisible`), true);

@@ -124,6 +124,7 @@ the data, popups, client-side layers, geometry operations. The map runs ArcGIS M
 - Code that changes the map (no `--read-only`) is saved and runs again on every page that opens later.
   Make it safe on a fresh page, give a new layer `id: layerId` (several: `` `${layerId}-1` ``) and a title,
   and never wait for user input.
+  A page that opens while the script runs skips it and does not delay the answer.
 - Deadline 30 s; `--timeout MS` sets 1000 to 60000. Pass `signal` to `fetch`. After a deadline error the code
   may still finish: check the map before you run it again.
 - Field names of `graphics` layers follow the safe field-name rules (`population (millions)` is `population__millions_`).
@@ -212,11 +213,12 @@ Full guide (helper, recipes, worked example, API reference): `../../../docs/code
   (`ARCCTL_CONFIG_DIR`, else `./.arcctl`, else `~/.arcctl`), never writes it, and refuses a file others can read,
   a session that cannot renew, or a `--portal-url` other than the session's portal. Prefer it when arcctl is signed in.
 - The token lives in the open map pages and in bridge memory, never on disk: a page that opens later is signed in too, a bridge restart loses it; run `login` again.
-- `save-webmap` prints the item id and URL. Avoid `<` and `>` in layer titles; the portal strips them.
+- Login stays on the selected bridge. Use the final portal URL because credential requests refuse redirects.
+- Only a page that confirmed the current login can save. `save-webmap` prints the item id and URL. Avoid `<` and `>` in layer titles; the portal strips them.
 
 ## Data behavior and limits
 
-- The legend shows while operational layers with a renderer exist; `clear` hides it.
+- The legend shows while operational layers with a renderer exist; `clear` hides it, revokes local file URLs and discards incomplete GeoPackage imports.
 - `graphics` input with one geometry type becomes a FeatureLayer (legend, popups). Mixed geometry becomes a
   GraphicsLayer (no legend entry) and rejects `--renderer` and `--labels`. URL GeoJSON uses GeoJSONLayer.
 - GeoJSON is WGS84. GeoPackage vector tables become one layer each by the same rule; EPSG/WKT and Z are kept,

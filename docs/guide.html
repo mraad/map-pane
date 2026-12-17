@@ -93,7 +93,7 @@ html { scroll-behavior: smooth; }
 
 <main>
 <header class="doc">
-  <div class="docid"><span>map-pane</span><span>Version 0.6.8</span><span>ArcGIS Maps SDK for JavaScript 6.0</span><span>Written in ASD-STE100 style</span></div>
+  <div class="docid"><span>map-pane</span><span>Version 0.6.9</span><span>ArcGIS Maps SDK for JavaScript 6.0</span><span>Written in ASD-STE100 style</span></div>
   <h1>map-pane <span>Manual</span></h1>
   <p class="lede">map-pane is a live web map. An agent controls the map from the terminal. You can control it from the terminal too. This manual tells you how to install, start, use and stop the map.</p>
 </header>
@@ -503,6 +503,8 @@ mappane/bin/map-command save-webmap "Austin sites"</code></pre>
 <ul>
   <li><code>login</code> prints the sign-in URL on standard error. Open the URL yourself if no browser opens.</li>
   <li>Only one <code>login</code> can wait at a time, because it listens on port 8766. Use <code>--redirect-uri</code> or <code>MAP_PANE_REDIRECT_URI</code> for a different loopback port.</li>
+  <li>Use the final portal URL. Requests that contain credentials do not follow redirects.</li>
+  <li>The sign-in stays with the map you selected at the start. Only a page that confirmed the current sign-in can save the map.</li>
   <li>Pages that open later get the sign-in from the bridge. After a bridge restart, sign in again.</li>
   <li>A save runs on one page only. If that page disconnects during the save, examine the portal before you try again. The item can exist already.</li>
 </ul>
@@ -644,10 +646,10 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
     <tr><td><code>GET /</code> and the page files</td><td>page</td><td>The page files, read one time at start. No other path is served.</td></tr>
     <tr><td><code>GET /api/start</code></td><td>page</td><td>The start view from the <code>MAP_PANE_*</code> variables.</td></tr>
     <tr><td><code>GET /api/info</code></td><td>CLI, launcher</td><td><code>{url, page, pid, socket}</code>. Over TCP, <code>socket</code> is <code>null</code> and there is no <code>page</code>.</td></tr>
-    <tr><td><code>GET /events</code></td><td>page</td><td>Server-sent events: the page version, then <code>reset</code>, the log and the last view for a new page, then live commands. Ids are <code>&lt;epoch&gt;:&lt;n&gt;</code>, so a page that connects again gets only what it missed.</td></tr>
+    <tr><td><code>GET /events</code></td><td>page</td><td>Server-sent events: the page version, then <code>reset</code>, the log and the last view for a new page, then live commands. Ids are <code>&lt;epoch&gt;:&lt;n&gt;:&lt;login id&gt;</code>, so a page that connects again gets only what it missed.</td></tr>
     <tr><td><code>POST /cmd {op, args}</code></td><td>CLI</td><td>Sends a command to each page (<code>save_webmap</code>: one page only). The first <code>ok</code> answer is the result. An error is the result only when each page failed. <code>503 noPage</code> when no page is open.</td></tr>
-    <tr><td><code>POST /ack</code>, <code>POST /state</code></td><td>page</td><td>The answer to a command, or a manual change, with the map state of the page. After a clear, earlier commands can still answer, and the bridge discards their snapshots.</td></tr>
-    <tr><td><code>POST /clear</code></td><td>CLI</td><td>Empties the log, starts a new epoch, sends <code>reset</code> to each page, deletes inline GeoJSON files.</td></tr>
+    <tr><td><code>POST /ack</code>, <code>POST /state</code></td><td>page</td><td>The answer to a command, or a manual change, with the map state of the page. The bridge ignores older snapshots. Manual changes include the last command or reset number in <code>stateId</code>.</td></tr>
+    <tr><td><code>POST /clear</code></td><td>CLI</td><td>Empties the log, starts a new epoch, sends <code>reset</code> to each page, revokes local file URLs and deletes inline GeoJSON files. The bridge discards incomplete GeoPackage imports.</td></tr>
     <tr><td><code>GET/HEAD /files/&lt;uuid&gt;/&lt;name&gt;</code></td><td>page</td><td>A local file from a <code>path</code> argument. Range requests work for GeoParquet. HEAD sends headers without reading the file body.</td></tr>
   </tbody>
 </table></div>
@@ -660,7 +662,7 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
     <tr><td><code>geopackage</code></td><td>as <code>graphics</code></td><td>The bridge decodes it in an isolated child process (read-only SQLite) and logs a <code>graphics</code> op.</td></tr>
     <tr><td><code>run_js</code></td><td>yes, except read-only</td><td>Page deadline 30 s (1 to 60 s). Bridge deadline 65 s. Code that no page answered leaves the log.</td></tr>
     <tr><td class="wrap"><code>go_to</code>, <code>screenshot</code>, <code>extent</code>, <code>zoom</code>, <code>save_webmap</code>, <code>get_basemap</code>, <code>list_basemaps</code></td><td>no</td><td>Read the map or move the view.</td></tr>
-    <tr><td><code>login</code></td><td>no</td><td>Carries a token. The bridge keeps the most recently dispatched successful login in memory and sends it first to each new page.</td></tr>
+    <tr><td><code>login</code></td><td>no</td><td>Carries a token. The bridge keeps the most recently dispatched successful login in memory and sends it to each new page, including pages that opened during sign-in.</td></tr>
     <tr><td><code>reset</code></td><td>n/a</td><td>Sent by the bridge. Removes all layers and restores the start basemap.</td></tr>
   </tbody>
 </table></div>
@@ -668,7 +670,7 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
   <li>The bridge gives each logged layer the id <code>L&lt;n&gt;</code> (<code>L&lt;n&gt;-&lt;i&gt;</code> for a <code>graphics</code> op with many tables). The ids are the same on each page.</li>
   <li>A command that timed out stays in the log, because a page can still complete it. A <code>run_js</code> command that timed out leaves the log, because it blocked its page.</li>
   <li>A live command carries <code>expiresAt</code>, the bridge deadline. The page stops <code>run_js</code> code 2 s before that time.</li>
-  <li>A page that connects while a <code>run_js</code> command is pending does not get that command in its replay.</li>
+  <li>A page that connects while a <code>run_js</code> command is pending skips that command. The bridge does not wait for an answer from that page.</li>
   <li>Inline GeoJSON and screenshots go to a temporary folder. The bridge deletes the folder when it stops.</li>
   <li>The bridge hashes the page files into a page version. A page with a different version reloads itself.</li>
 </ul>
@@ -776,7 +778,7 @@ claude plugin validate .                   # Claude marketplace and skill-only p
   <li>The Claude Code plugin, the Codex plugin and the Pi package have one version. Change the three versions together.</li>
 </ul>
 
-<footer>map-pane 0.6.8 · MIT license · github.com/mraad/map-pane · ArcGIS is a trademark of Esri. This project is not affiliated with Esri.</footer>
+<footer>map-pane 0.6.9 · MIT license · github.com/mraad/map-pane · ArcGIS is a trademark of Esri. This project is not affiliated with Esri.</footer>
 </main>
 </body>
 </html>

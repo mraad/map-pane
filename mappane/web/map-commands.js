@@ -16,7 +16,7 @@ export async function login(IdentityManager, { portalUrl, clientId, token, expir
   const server = `${portal}/sharing/rest`;
   const register = (token, expires) => IdentityManager.registerToken({ server, token, expires, userId, ssl: true });
   const renew = async () => {
-    const response = await fetch(`${server}/oauth2/token`, { method: "POST", signal: AbortSignal.timeout(15_000), body: new URLSearchParams({
+    const response = await fetch(`${server}/oauth2/token`, { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), body: new URLSearchParams({
       grant_type: "refresh_token", client_id: clientId, refresh_token: refreshToken, f: "json",
     }) });
     const result = await response.json();
@@ -76,9 +76,10 @@ function featureLayer(FeatureLayer, { title, renderer, labels }, graphics) {
   }
   const source = graphics.map(({ geometry, attributes }, index) => {
     const values = { __oid: index + 1 };
-    for (const [key, { name, type }] of fields) {
-      const value = attributes[key] ?? null;
-      values[name] = value === null || type === "double" || typeof value === "string" ? value : JSON.stringify(value);
+    for (const [key, value] of Object.entries(attributes)) {
+      if (!fields.has(key)) continue; // Only null values in this column.
+      const { name, type } = fields.get(key);
+      values[name] = value == null || type === "double" || typeof value === "string" ? value : JSON.stringify(value);
     }
     return { geometry, attributes: values };
   });

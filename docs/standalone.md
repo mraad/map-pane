@@ -90,7 +90,7 @@ Each command prints JSON. A failed command prints an error and exits with status
 | Command | Result |
 |---|---|
 | `extent` | Prints the bounds and spatial reference of the view. |
-| `clear` | Removes all layers. The basemap goes back to the start basemap. The legend hides. |
+| `clear` | Removes all layers, revokes local file URLs and discards unfinished GeoPackage imports. The basemap goes back to the start basemap. The legend hides. |
 | `zoom [layer-id \| title]` | Shows all layers, or one layer. |
 | `remove <layer-id or title>` | Removes one layer. The other layers and the basemap stay. |
 | `reorder <layer-id or title> <top \| bottom \| index>` | Moves one layer in the drawing order. Index 0 is the bottom layer. The answer lists the layer ids from bottom to top. |
@@ -227,7 +227,8 @@ mappane/bin/map-command basemap arcgis/navigation
 - `login` prints the sign-in URL on standard error. Open it yourself if no browser opens.
 - Only one `login` can wait at a time, because it listens on port 8766. Use `--redirect-uri` or `MAP_PANE_REDIRECT_URI` for another loopback port.
 - Pages that open later get the sign-in from the bridge. After a bridge restart, sign in again.
-- A save runs on one page and keeps filters on local feature layers. If that page disconnects while saving, check the portal before retrying: the item may already exist.
+- Login stays with the map selected at the start. Use the final portal URL. Requests that carry credentials refuse redirects.
+- A save runs on one page that confirmed the current login and keeps filters on local feature layers. If that page disconnects while saving, check the portal before retrying: the item may already exist.
 
 ### Use the arcctl sign-in
 
