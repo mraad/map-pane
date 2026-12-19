@@ -165,6 +165,7 @@ test("CLI verbs become bridge ops; results and page errors come back", { timeout
     [["reorder", "L3", "2"], { op: "reorder_layer", args: { id: "L3", index: 2 } }],
     [["update-layer", "My", "layer", "--renderer", '{"type":"simple"}', "--labels", '{"labelPlacement":"above-center"}', "--opacity", "0", "--visible", "false", "--filter", "n > 1"],
       { op: "update_layer", args: { id: "My layer", renderer: { type: "simple" }, labelingInfo: [{ labelPlacement: "above-center" }], opacity: 0, visible: false, definitionExpression: "n > 1" } }],
+    [["update-layer", "L3", "--filter", ""], { op: "update_layer", args: { id: "L3", definitionExpression: "" } }],
     [["go_to", "location", "380 New York St, Redlands, CA 92373"], { op: "go_to", args: { location: "380 New York St, Redlands, CA 92373" } }],
     [["go_to", "coordinate", "30.2672", "-97.7431", "12"], { op: "go_to", args: { center: [-97.7431, 30.2672], zoom: 12 } }],
     [["basemap", "satellite"], { op: "set_basemap", args: { basemap: "satellite" } }],
@@ -189,6 +190,9 @@ test("CLI verbs become bridge ops; results and page errors come back", { timeout
     await map.reply(message, { echo: message.op });
     assert.equal(await run.exited, 0, run.err());
     assert.deepEqual(JSON.parse(run.out()), { echo: message.op });
+  }
+  for (const args of [["--filter"], ["--title", ""]]) {
+    await assert.rejects(run(["update-layer", "L3", ...args], { socket: join(tmp, "unused.sock") }), /needs a value/);
   }
   const failed = cli(["basemap", "osm"]);
   await map.reply(await map.next(), undefined, "basemap failed");

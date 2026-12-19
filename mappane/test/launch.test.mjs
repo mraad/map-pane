@@ -85,6 +85,13 @@ test("launch.mjs --browser starts one detached bridge, reuses it, and --close st
   assert.equal(info.page, first.url);
   await assert.rejects(run(process.execPath, [COMMAND, "extent"], { env }), (e) => e.code === 1 && /No map page is open/.test(e.stderr));
 
+  const saved = JSON.parse(readFileSync(state, "utf8"));
+  for (const stale of [{ url: "http://127.0.0.1:1/" }, { pid: 1 }, { instance: "old" }]) {
+    writeFileSync(state, JSON.stringify({ ...saved, ...stale }));
+    await assert.rejects(launch("--close"), /belongs to another bridge/);
+    assert.equal((await request(socket, "/api/info")).pid, pid);
+  }
+  writeFileSync(state, JSON.stringify(saved));
   assert.equal(JSON.parse((await launch("--close")).stdout).closed, new URL("/", first.url).href);
   // Gone means its socket or pipe no longer answers (a zombie can still pass kill -0 in a container).
   await assert.rejects(request(socket, "/api/info"));
@@ -143,19 +150,20 @@ test("a silent bridge makes discovery fail promptly without starting a second br
   assert.ok(!existsSync(join(dir, "browser.json")));
 });
 
-test("a bridge that drops the connection counts as gone, and --browser starts its own", { timeout: 30000 }, async (t) => {
+test("a dropped or missing pinned socket never starts another bridge", { timeout: 30000 }, async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "map-launch-test-"));
   const socket = IS_WINDOWS ? windowsPipe(process.pid, "reset") : join(tmp, "reset.sock");
   const server = droppingServer().listen(socket);
-  const env = launchEnv(tmp, socket);
   t.after(async () => {
     server.close();
     cleanUp(tmp);
   });
   await once(server, "listening");
-  const { stdout, stderr } = await run(process.execPath, [LAUNCH, "--browser"], { env });
-  assert.equal(stderr, "");
-  assert.match(JSON.parse(stdout).url, /^http:\/\/127\.0\.0\.1:\d+\/\?k=[0-9a-f]{32}$/);
+  for (const target of [socket, socket + "-gone"]) {
+    await assert.rejects(run(process.execPath, [LAUNCH, "--browser"], { env: launchEnv(tmp, target) }),
+      (e) => e.stderr.includes(target) && e.stderr.includes("Unset MAP_PANE_SOCKET"));
+  }
+  assert.ok(!existsSync(join(tmp, `map-pane-${ownerId()}`, "browser.json")));
 });
 
 test("--info skips a newer socket that drops the connection and finds the older bridge", { skip: IS_WINDOWS && "Unix sockets", timeout: 15000 }, async (t) => {

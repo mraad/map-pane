@@ -52,25 +52,60 @@ const UNLOGGED_OPS = new Set(['go_to', 'screenshot', 'extent', 'zoom', 'login', 
 
 // shortcut: the log only grows (a removed layer stays as add + remove); compact it if replays get slow.
 // A new epoch on /clear: a page that reconnects with an id from the old log starts over.
-let epoch = randomUUID().slice(0, 8)
+const instance = randomUUID()
+let epoch = instance.slice(0, 8)
 let log = []
 let nextId = 1
 let stateId = 0
 
-const tabs = new Set()
-// Each page's id: a command carries it to that page, and the page's /ack sends it back.
-const tabIds = new WeakMap()
+// Each connection tracks its login and the retained changes it still needs to confirm.
+const tabs = new Map()
 let nextTab = 1
 // The last successful login's args (token included): memory only, replayed to each new page.
 let lastLogin
-// A replay enters the reconnect cursor only after the page confirms it.
-const loginIds = new WeakMap()
-// Delivery alone does not mean that the page successfully registered the token.
-const confirmedLogins = new Map()
 const pending = new Map()
 // Ids of pending commands a page already got in its replay: that page may show them, even after it disconnects.
 const replayed = new Set()
 let state = { layers: [] }
+// Logged commands that no page has confirmed yet. One that timed out stays in the log until every open page failed it.
+const unconfirmed = new Set()
+// add_layer commands whose layer was removed later: a page needs no confirmation of them (their file or URL may be gone).
+const removedAdds = new Set()
+
+function dropFromLog(entry) {
+  log = log.filter(e => e !== entry)
+  unconfirmed.delete(entry.id)
+  for (const tab of tabs.values()) {
+    tab.missing.delete(entry.id)
+    tab.failed.delete(entry.id)
+  }
+  forget(entry.args.path)
+}
+
+// A command can fail after its timeout. Once every open page failed it and none ever applied it, it is not on the map.
+// Called with the ids a page just failed, never when a page closes: that page may have applied it and come back.
+function dropFailed(ids) {
+  for (const id of ids) {
+    if (!unconfirmed.has(id) || pending.has(id) || ![...tabs.values()].every(tab => tab.failed.has(id))) continue
+    dropFromLog(log.find(entry => entry.id === id))
+  }
+}
+
+// Replay by the layer's real id: a title can name another layer once this one is gone.
+function recordLayer(entry, result) {
+  if (!['remove_layer', 'update_layer', 'reorder_layer'].includes(entry?.op)) return
+  const layerId = result?.removed ?? result?.layerId
+  if (!/^L\d+(-\d+)?$/.test(layerId)) return
+  entry.args.id = layerId
+  if (entry.op !== 'remove_layer') return
+  const addId = Number(layerId.slice(1))
+  if (log.find(e => e.id === addId)?.op !== 'add_layer') return
+  // shortcut: a reorder to a number while the layer was there can replay differently without it, so its add still
+  // needs confirmation; log the resulting layer order if that blocks saves.
+  if (log.some(e => e.op === 'reorder_layer' && Number.isInteger(e.args.index) && e.id > addId && e.id < entry.id)) return
+  removedAdds.add(addId)
+  for (const tab of tabs.values()) tab.missing.delete(addId)
+}
 // Local files a command asked to show, by key and by path.
 const files = new Map()
 const fileKeys = new Map()
@@ -108,21 +143,22 @@ function toPage(entry, replay) {
   return { id: entry.id, op: entry.op, args, layerId: `L${entry.id}`, ...(replay ? { replay: true } : {}) }
 }
 
-// Ids are `<epoch>:<n>:<login id the page got>`: a page can see later commands before a pending login is the last one.
-const sse = (res, message) => {
-  if (message.op === 'login' && message.id != null) loginIds.set(res, message.id)
-  res.write(`${message.id != null ? `id: ${epoch}:${message.id}:${loginIds.get(res) ?? 0}\n` : ''}data: ${JSON.stringify(message)}\n\n`)
+// Delivery advances the command cursor. Only confirmation advances its login component.
+const sse = (tab, message) => {
+  if (message.op === 'login' && message.id != null) tab.pendingLogin = message.id
+  if (message.id != null) tab.cursor = message.id
+  tab.res.write(`${message.id != null ? `id: ${epoch}:${message.id}:${tab.loginId}\n` : ''}data: ${JSON.stringify(message)}\n\n`)
 }
 
 function replayLogin(tab) {
-  if (!lastLogin || (loginIds.get(tab) ?? 0) >= lastLogin.id) return false
-  sse(tab, { op: 'login', args: lastLogin.args, loginId: lastLogin.id, tab: tabIds.get(tab), replay: true })
+  if (!lastLogin || (tab.pendingLogin ?? tab.loginId) >= lastLogin.id) return false
+  sse(tab, { op: 'login', args: lastLogin.args, loginId: lastLogin.id, tab: tab.id, replay: true })
   return true
 }
 
 // After the queue drains, a reconnecting page confirms the login it actually applied.
 function syncPage(tab) {
-  tab.write(`event: sync\ndata: ${JSON.stringify({ tab: tabIds.get(tab), stateId })}\n\n`)
+  tab.res.write(`event: sync\ndata: ${JSON.stringify({ tab: tab.id, stateId, upTo: tab.cursor })}\n\n`)
 }
 
 const body = async req => {
@@ -213,7 +249,7 @@ const handler = async (req, res) => {
     }
     if (req.method === 'GET' && route === '/api/start') return json(res, 200, START)
     // bin/map-pane asks a running bridge where its page is. TCP callers do not learn the socket.
-    if (req.method === 'GET' && route === '/api/info') return json(res, 200, { url: `http://${HOST}/`, pid: process.pid, socket: isSocket && socketReady ? SOCKET : null, ...(isSocket && { page: pageUrl() }) })
+    if (req.method === 'GET' && route === '/api/info') return json(res, 200, { url: `http://${HOST}/`, pid: process.pid, socket: isSocket && socketReady ? SOCKET : null, ...(isSocket && { page: pageUrl(), instance }) })
     if (req.method === 'GET' && route === '/events') {
       res.writeHead(200, {
         'content-type': 'text/event-stream',
@@ -225,12 +261,12 @@ const handler = async (req, res) => {
       const [lastEpoch, cursor, lastLoginId] = String(req.headers['last-event-id'] ?? '').split(':')
       const lastN = Number(cursor)
       const isKnown = lastEpoch === epoch && Number.isSafeInteger(lastN) && lastN >= 0 && lastN < nextId
-      if (!isKnown) sse(res, { op: 'reset' })
+      const tab = { id: nextTab++, res, cursor: isKnown ? lastN : 0, loginId: 0, missing: new Set(log.map(entry => entry.id).filter(id => !removedAdds.has(id))), failed: new Set() }
+      if (!isKnown) sse(tab, { op: 'reset' })
       // Before the log: a logged basemap style or portal layer needs the token to replay.
       const loginId = Number(lastLoginId)
-      if (isKnown && Number.isSafeInteger(loginId) && loginId > 0 && loginId < nextId) loginIds.set(res, loginId)
-      tabIds.set(res, nextTab++)
-      replayLogin(res)
+      if (isKnown && Number.isSafeInteger(loginId) && loginId > 0 && loginId < nextId) tab.loginId = loginId
+      replayLogin(tab)
       // Ids increase in delivery order, with gaps for read-only and failed commands.
       let start = 0
       let end = isKnown ? log.length : 0
@@ -244,16 +280,15 @@ const handler = async (req, res) => {
         // A pending run_js may be freezing its page: a new page must not run it too.
         // shortcut: if it then succeeds, this page misses it until a reload.
         if (entry.op === 'run_js' && pending.has(entry.id)) continue
-        sse(res, toPage(entry, true))
+        sse(tab, toPage(entry, true))
         if (pending.has(entry.id)) replayed.add(entry.id)
       }
-      if (!isKnown && state.center) sse(res, { op: 'go_to', args: { center: state.center, zoom: state.zoom }, replay: true })
-      tabs.add(res)
-      syncPage(res)
+      if (!isKnown && state.center) sse(tab, { op: 'go_to', args: { center: state.center, zoom: state.zoom }, replay: true })
+      tabs.set(tab.id, tab)
+      syncPage(tab)
       req.on('close', () => {
-        tabs.delete(res)
-        confirmedLogins.delete(tabIds.get(res))
-        for (const recheck of [...pending.values()]) recheck()
+        tabs.delete(tab.id)
+        for (const { recheck } of [...pending.values()]) recheck()
       })
       return
     }
@@ -289,24 +324,47 @@ const handler = async (req, res) => {
     }
     if (req.method === 'POST' && route === '/ack') {
       const ack = await body(req)
-      if (ack.ok && ack.state && Number.isSafeInteger(ack.id) && ack.id > stateId && ack.id < nextId) {
+      const tab = tabs.get(ack.tab)
+      const failed = []
+      if (tab) {
+        const isSync = ack.id == null && ack.ok && Array.isArray(ack.applied)
+        for (const id of isSync ? ack.applied : ack.ok && ack.id != null ? [ack.id] : []) {
+          tab.missing.delete(id)
+          tab.failed.delete(id)
+          unconfirmed.delete(id)
+        }
+        // A sync answers for everything sent before it: what the page did not apply, it failed.
+        if (isSync) failed.push(...[...tab.missing].filter(id => id <= ack.upTo))
+        if (!ack.ok && tab.missing.has(ack.id)) failed.push(ack.id)
+        for (const id of failed) tab.failed.add(id)
+        if (ack.ok && ack.id != null) recordLayer(log.find(entry => entry.id === ack.id), ack.result)
+      }
+      if (ack.ok && ack.state && pending.get(ack.id)?.op !== 'save_webmap' && Number.isSafeInteger(ack.id) && ack.id > stateId && ack.id < nextId) {
         stateId = ack.id
         state = ack.state
       }
-      if (ack.loginId) {
-        const tab = [...tabs].find(tab => tabIds.get(tab) === ack.tab)
-        const replay = ack.id == null && ack.loginId === lastLogin?.id && (loginIds.get(tab) ?? 0) <= ack.loginId
-        if (tab && (replay || loginIds.get(tab) === ack.loginId)) {
-          if (ack.ok) confirmedLogins.set(ack.tab, ack.loginId)
-          loginIds.set(tab, confirmedLogins.get(ack.tab))
+      if (tab && ack.loginId) {
+        const replay = ack.id == null && ack.loginId === lastLogin?.id && !tab.pendingLogin
+        if (replay || tab.pendingLogin === ack.loginId) {
+          tab.pendingLogin = undefined
+          if (ack.ok) {
+            tab.confirmedLogin = ack.loginId
+            if (tab.loginId !== ack.loginId) {
+              tab.loginId = ack.loginId
+              tab.res.write(`id: ${epoch}:${tab.cursor}:${tab.loginId}\nevent: cursor\ndata: {}\n\n`)
+            }
+          }
         }
       }
-      pending.get(ack.id)?.(ack)
+      pending.get(ack.id)?.recheck(ack)
+      dropFailed(failed)
       return json(res, 200, { ok: true })
     }
     // Stops the bridge: Windows has no SIGTERM to send, and a pid kill would skip the cleanup. Socket or pipe only.
     if (req.method === 'POST' && route === '/shutdown') {
       if (!isSocket) return json(res, 403, { ok: false, error: 'shutdown needs the command socket' })
+      const expected = (await body(req)).instance
+      if (expected && expected !== instance) return json(res, 409, { ok: false, error: 'bridge changed before shutdown' })
       res.on('finish', shutdown)
       return json(res, 200, { ok: true })
     }
@@ -314,13 +372,20 @@ const handler = async (req, res) => {
       // Inline GeoJSON files belong to the cleared layers; screenshots in the same folder stay.
       for (const entry of log) forget(entry.args.path)
       log = []
+      unconfirmed.clear()
+      removedAdds.clear()
       files.clear()
       fileKeys.clear()
       stateId = nextId++
       epoch = randomUUID().slice(0, 8)
       state = { ...state, layers: [] }
       // Sent as a replay: the page posts its state once the reset has run.
-      for (const tab of tabs) sse(tab, { op: 'reset', replay: true, stateId })
+      for (const tab of tabs.values()) {
+        tab.missing.clear()
+        tab.failed.clear()
+        tab.cursor = stateId
+        sse(tab, { op: 'reset', replay: true, stateId })
+      }
       return json(res, 200, { ok: true, state: snapshot() })
     }
     if (req.method === 'POST' && route === '/cmd') {
@@ -347,13 +412,19 @@ const handler = async (req, res) => {
       // run_js code that only reads the map says so (readOnly): it is not replayed on later pages.
       const isLogged = !UNLOGGED_OPS.has(entry.op) && !(entry.op === 'run_js' && entry.args.readOnly === true)
       // Logged before it is sent, so a page that connects meanwhile gets it in its replay.
-      if (isLogged) log.push(entry)
+      if (isLogged) {
+        log.push(entry)
+        unconfirmed.add(entry.id)
+        for (const tab of tabs.values()) tab.missing.add(entry.id)
+      }
       // Saving writes to the portal: never run it on a second page, even if the first fails.
-      let targets = [...tabs]
+      let targets = [...tabs.values()]
       if (entry.op === 'save_webmap') {
         if (!lastLogin) return json(res, 422, { ok: false, error: 'save-webmap needs a sign-in. Run bin/map-command login first' })
-        const target = targets.find(tab => confirmedLogins.get(tabIds.get(tab)) === lastLogin.id && loginIds.get(tab) === lastLogin.id)
-        if (!target) return json(res, 422, { ok: false, error: 'No page has confirmed the current sign-in. Wait for login or sign in again.' })
+        const signedIn = targets.filter(tab => tab.confirmedLogin === lastLogin.id && !tab.pendingLogin)
+        if (!signedIn.length) return json(res, 422, { ok: false, error: 'No page has confirmed the current sign-in. Wait for login or sign in again.' })
+        const target = signedIn.find(tab => tab.missing.size === 0)
+        if (!target) return json(res, 422, { ok: false, error: 'No signed-in page has applied all map changes. Wait for loading to finish or reload the map. If the file or URL of a layer is gone, only clear recovers.' })
         targets = [target]
       }
       const timeout = TIMEOUT_MS[entry.op] ?? DEFAULT_TIMEOUT_MS
@@ -368,7 +439,7 @@ const handler = async (req, res) => {
         }
         // Called with a page's answer, or with none when a page closes: a closed page never answers,
         // so the pages still connected decide.
-        pending.set(entry.id, answer => {
+        const recheck = answer => {
           if (answer?.ok) return settle(answer)
           if (answer) {
             firstError ??= answer
@@ -376,10 +447,11 @@ const handler = async (req, res) => {
           }
           // A page that connected later applied a logged command through its replay, which is never answered:
           // it keeps the command open until the timeout, so the log keeps what that page shows.
-          const live = isLogged && entry.op !== 'run_js' ? [...tabs] : targets.filter(tab => tabs.has(tab))
+          const live = isLogged && entry.op !== 'run_js' ? [...tabs.values()] : targets.filter(tab => tabs.has(tab.id))
           if (live.length === 0) settle(firstError ?? { ok: false, error: 'every target map page closed before it answered' })
-          else if (firstError && live.every(tab => failed.has(tabIds.get(tab)))) settle(firstError)
-        })
+          else if (firstError && live.every(tab => failed.has(tab.id))) settle(firstError)
+        }
+        pending.set(entry.id, { op: entry.op, recheck })
         const timer = setTimeout(
           // Timed out: a page may still finish it, so it stays in the log even when another page failed.
           () => settle({
@@ -389,14 +461,15 @@ const handler = async (req, res) => {
               ? `${firstError.error}; another map page did not answer in ${timeout} ms and may still finish it, so read the map (extent) before retrying`
               : entry.op === 'run_js'
                 ? `the map page did not answer in ${timeout} ms: the code blocks the page (a loop that never ends?). It is not saved; reload the map page`
-                : `the map did not answer in ${timeout} ms; it may still finish, so read the map (extent) before retrying`,
+                : `the map did not answer in ${timeout} ms; it may still finish, so read the map (extent) before retrying${tabs.size < 6 ? '' : `. ${tabs.size} map pages are open, and a browser allows 6 connections to the map: close some map tabs`}`,
           }),
           timeout,
         )
         // The bridge's own deadline (same clock as the page): run_js must not start or finish after it.
         const message = { ...toPage(entry, false), expiresAt: Date.now() + timeout }
+        if (isLogged) message.logged = true
         if (entry.op === 'save_webmap') message.loginId = lastLogin.id
-        for (const tab of targets) sse(tab, { ...message, tab: tabIds.get(tab) })
+        for (const tab of targets) sse(tab, { ...message, tab: tab.id })
       })
       // A timed-out command may still finish on a page, and a replayed one may be on a page already:
       // keep both, so later pages replay the same map.
@@ -404,14 +477,11 @@ const handler = async (req, res) => {
       // never ends). Kept, it would freeze every page that opens later.
       const wasReplayed = replayed.delete(entry.id)
       const keep = ack.ok || (ack.timedOut ? entry.op !== 'run_js' : wasReplayed)
-      if (isLogged && !keep) {
-        log = log.filter(e => e !== entry)
-        forget(entry.args.path)
-      }
+      if (isLogged && !keep) dropFromLog(entry)
       // Kept in memory only (never in the log or on disk), so a page that opens later is signed in too.
       if (ack.ok && entry.op === 'login' && (!lastLogin || entry.id > lastLogin.id)) {
         lastLogin = entry
-        for (const tab of tabs) if (replayLogin(tab)) syncPage(tab)
+        for (const tab of tabs.values()) if (replayLogin(tab)) syncPage(tab)
       }
       let { result } = ack
       if (ack.ok && cmd.op === 'screenshot' && typeof result?.dataUrl === 'string') {
@@ -468,4 +538,4 @@ function shutdown() {
 }
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, shutdown)
 // Keep SSE connections alive through proxies and idle timeouts.
-setInterval(() => tabs.forEach(tab => tab.write(': ping\n\n')), 20000)
+setInterval(() => tabs.forEach(tab => tab.res.write(': ping\n\n')), 20000)

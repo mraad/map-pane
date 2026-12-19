@@ -15,7 +15,7 @@ import { IS_WINDOWS, openUrl } from "./platform.mjs";
 
 const SERVER = fileURLToPath(new URL("../web/server.mjs", import.meta.url));
 const PANE = fileURLToPath(new URL("../pane/pane.mjs", import.meta.url));
-// Bridge started by --browser: {pid, url, log, socket} as JSON. In the owner-only socket folder, not the shared
+// Bridge started by --browser: {pid, url, log, socket, instance} as JSON. In the owner-only socket folder, not the shared
 // /tmp: --close deletes the log it names, so another user must not be able to write this record.
 const browserState = () => join(socketDir(), "browser.json");
 const START_TIMEOUT_MS = 15_000;
@@ -41,8 +41,11 @@ async function locked(fn) {
   } finally { db.close(); }
 }
 
-/** {url, page, pid, socket} of the running bridge (the one the CLI targets), or undefined. page: the URL with its key. */
+/** {url, page, pid, socket, instance} of the running bridge (the one the CLI targets), or undefined. page: the URL with its key. */
 const runningBridge = () => connect().info(AbortSignal.timeout(DISCOVERY_TIMEOUT_MS)).catch((error) => {
+  if (error.noMap && process.env.MAP_PANE_SOCKET) {
+    throw new Error(`map-pane: cannot reach MAP_PANE_SOCKET=${process.env.MAP_PANE_SOCKET}. Unset MAP_PANE_SOCKET or select a running map.`);
+  }
   if (error.noMap) return undefined;
   const [at, hint] = error.socket ? [` at ${error.socket}`, "; resume or stop the bridge whose pid the socket names, or delete the socket"] : ["", ""];
   throw new Error(`map-pane: could not check for a running bridge${at}: ${error.message}${hint}`);
@@ -98,7 +101,14 @@ async function browser() {
     // A bridge from before 0.6.5 has no key and no page URL.
     if (running) return { url: running.page ?? running.url };
     const { child, url, page, log, socket } = await startBridge({ detached: true });
-    writeFileSync(browserState(), JSON.stringify({ pid: child.pid, url, log, socket }));
+    try {
+      const { instance } = await request(socket, "/api/info", undefined, AbortSignal.timeout(DISCOVERY_TIMEOUT_MS));
+      writeFileSync(browserState(), JSON.stringify({ pid: child.pid, url, log, socket, instance }));
+    } catch (error) {
+      if (!(await stopBridge(socket))) child.kill();
+      rmSync(log, { force: true });
+      throw error;
+    }
     return { url: page };
   });
   // A sandbox can block opening a browser; the map still runs at the URL.
@@ -110,9 +120,16 @@ async function browser() {
 async function close() {
   const state = browserState();
   if (!existsSync(state)) throw new Error("map-pane: no map was opened with --browser");
-  const { pid, url, log, socket } = JSON.parse(readFileSync(state, "utf8"));
-  // Only our bridge answers on our pipe, so a reused pid can never be stopped by mistake.
-  if (socket) await stopBridge(socket);
+  const { pid, url, log, socket, instance } = JSON.parse(readFileSync(state, "utf8"));
+  // A Unix socket name can be reused after a crash. Check old records too.
+  if (socket) {
+    const signal = AbortSignal.timeout(DISCOVERY_TIMEOUT_MS);
+    const info = await request(socket, "/api/info", undefined, signal).catch(() => null);
+    if (info && (info.pid !== pid || info.url !== url || info.instance !== instance)) {
+      throw new Error("map-pane: the recorded socket belongs to another bridge. Left it running.");
+    }
+    if (info) await request(socket, "/shutdown", { instance }, signal).catch(() => {});
+  }
   // Wait for it to go. Ask its TCP port: a bridge can run without its socket, and another bridge can reuse the port.
   // No answer by the deadline counts as running: the port may belong to another program that never answers.
   const signal = AbortSignal.timeout(5000);

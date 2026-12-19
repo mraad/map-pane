@@ -89,7 +89,7 @@ All are optional, except `MAP_PANE_CLIENT_ID` for `login`.
 | `MAP_PANE_EXTENT` | the world | launcher | Start extent, `xmin,ymin,xmax,ymax` in longitude/latitude. Overrides center and zoom. |
 | `MAP_PANE_DPR` | auto | Ghostty pane | Terminal pixels for each CSS pixel. The pane finds it from the cell height: 2 on Retina, 1 on other screens. It finds it again when the window moves to another screen. Set it only if the map shows at the wrong size (for example, with a very large font). |
 | `CHROME` | `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` | panes | Chrome binary. `chrome-headless-shell` also works. |
-| `MAP_PANE_SOCKET` | the newest map | CLI | The bridge socket to send commands to. |
+| `MAP_PANE_SOCKET` | the newest map | CLI, launcher | Select a running bridge. If it is unreachable, unset this variable before launching a new map. |
 | `MAP_PANE_PORTAL_URL` | `https://www.arcgis.com` | `login` | Portal to sign in to. |
 | `MAP_PANE_CLIENT_ID` | none | `login` | OAuth client ID. Required for `login`. |
 | `MAP_PANE_REDIRECT_URI` | `http://127.0.0.1:8766/` | `login` | OAuth redirect URI. It must be registered on the client ID. |

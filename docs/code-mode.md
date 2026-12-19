@@ -152,7 +152,7 @@ if (extent instanceof Error) {
   }
   if (extent instanceof Error) throw extent      // report it; do not open more splits
 }
-const info = await map("--info")                 // { url, page, pid, socket }
+const info = await map("--info")                 // { url, page, pid, socket, instance }
 ```
 
 Never run `map-pane` without `--split` or `--browser`: it takes over the terminal in raw mode.
@@ -265,7 +265,7 @@ It resolves the same value that `map-command` prints:
 
 | Command | Resolves |
 |---|---|
-| `--info` | `{ url, page, pid, socket }`; `page` is the URL to open (it carries the bridge key) |
+| `--info` | `{ url, page, pid, socket, instance }`; `page` is the URL to open (it carries the bridge key) |
 | `clear` | the bridge state after the clear |
 | `basemap list` | the basemap lists; with no map, the built-in ids (and a note on stderr) |
 | `screenshot <file>` | `{ file, width, height }`; the PNG is copied to `file` |
@@ -291,7 +291,7 @@ A client of one map. It looks up the socket on every call, so it follows a map t
 | Method | Does |
 |---|---|
 | `command({ op, args })` | Sends one bridge op and resolves its `result`. Ops and their args: [architecture.md](architecture.md#ops); `toOp` shows how each CLI command maps to one. |
-| `info(signal?)` | `{ url, page, pid, socket }`; an `AbortSignal` bounds the wait. |
+| `info(signal?)` | `{ url, page, pid, socket, instance }`; an `AbortSignal` bounds the wait. |
 | `clear()` | Clears the map, revokes local file URLs and discards unfinished GeoPackage imports. Resolves the state. |
 
 ```js
@@ -307,6 +307,8 @@ await map.command(toOp({ command: "extent" }))                                  
 
 `run` and `connect` use the `socket` option, else `MAP_PANE_SOCKET`, else every `command-*.sock` in the owner-only socket folder, newest first. With no socket chosen, a stale socket (`ENOENT`, `ECONNREFUSED`) is skipped and the next one is tried; `info()` also skips one that drops the connection (`ECONNRESET`, `EPIPE`). With a socket chosen, that error is thrown with `noMap: true`. Any other error is thrown with `socket` set to the path that failed.
 
+The launcher also respects `MAP_PANE_SOCKET`. Unset it to start a new map if the selected bridge is gone.
+
 For `login`, the CLI and `run()` keep the selected socket from the initial check through the token exchange. If the bridge disappears, sign in again.
 
 On Windows the same order applies to the `command-*.pipe` registry files in `%TEMP%\map-pane-<user>`. Each file holds the name of one bridge's pipe. `socket` and `MAP_PANE_SOCKET` take that pipe name (`--info` prints it), not the file. A registry file whose pipe is gone is deleted.
@@ -320,7 +322,7 @@ On Windows the same order applies to the `command-*.pipe` registry files in `%TE
 - **No map:** the error is `No running map found. Start bin/map-pane --split (or --browser) first.` In Node it has `noMap: true`.
 - **Page errors** (bad URL, bad renderer, a `js` throw) come back as the error message. Fix the input and run it again.
 - **Timeouts:** map execution 15 s; adding data, `graphics`, `save-webmap` 60 s; `zoom`, `screenshot` 30 s; `js` 30 s (`--timeout` 1,000 to 60,000 ms); `login` 5 minutes. A REPL `$` call waits up to 10 minutes by default.
-- **Do not repeat a timed-out change blindly.** Adding a layer and `save-webmap` are not idempotent. Read the map first (`map("js", "return map.layers.map(l => [l.id, l.title]).toArray()", "--read-only")`), then decide.
+- **Do not repeat a timed-out change blindly.** Adding a layer and `save-webmap` are not idempotent. A save needs one signed-in page with every retained change applied. A save that expires in the queue cannot start. Check the portal before retrying a save that might have started. For layer changes, read the map first (`map("js", "return map.layers.map(l => [l.id, l.title]).toArray()", "--read-only")`), then decide.
 - A `js` call that changes the map (no `--read-only`) is saved and runs again on every page that opens later. A `js` call that writes to a service must use `--read-only`, with one page open.
 
 ## 9. Security

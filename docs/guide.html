@@ -93,7 +93,7 @@ html { scroll-behavior: smooth; }
 
 <main>
 <header class="doc">
-  <div class="docid"><span>map-pane</span><span>Version 0.6.9</span><span>ArcGIS Maps SDK for JavaScript 6.0</span><span>Written in ASD-STE100 style</span></div>
+  <div class="docid"><span>map-pane</span><span>Version 0.6.10</span><span>ArcGIS Maps SDK for JavaScript 6.0</span><span>Written in ASD-STE100 style</span></div>
   <h1>map-pane <span>Manual</span></h1>
   <p class="lede">map-pane is a live web map. An agent controls the map from the terminal. You can control it from the terminal too. This manual tells you how to install, start, use and stop the map.</p>
 </header>
@@ -308,7 +308,7 @@ mappane/bin/map-pane           # run in the current terminal</code></pre>
     <tr><td class="wrap"><code>graphics &lt;file | - | JSON&gt; [--title &lt;name&gt;] [--renderer &lt;JSON&gt;] [--labels &lt;JSON&gt;]</code></td><td>Adds GeoJSON from a file, standard input or inline JSON.</td></tr>
     <tr><td><code>remove &lt;layer-id | title&gt;</code></td><td>Removes one layer. The other layers and the basemap stay.</td></tr>
     <tr><td><code>reorder &lt;layer-id | title&gt; &lt;top | bottom | index&gt;</code></td><td>Moves one layer in the drawing order. Index 0 is the bottom layer. The answer lists the layer ids from bottom to top.</td></tr>
-    <tr><td class="wrap"><code>update-layer &lt;layer-id | title&gt; [--title] [--renderer] [--labels] [--filter &lt;SQL&gt;] [--opacity &lt;0-1&gt;] [--visible true|false]</code></td><td>Changes one layer. The data does not load again. Give one option or more. <code>--labels</code> turns labels on. <code>--filter</code> sets the SQL where clause.</td></tr>
+    <tr><td class="wrap"><code>update-layer &lt;layer-id | title&gt; [--title] [--renderer] [--labels] [--filter &lt;SQL&gt;] [--opacity &lt;0-1&gt;] [--visible true|false]</code></td><td>Changes one layer. The data does not load again. Give one option or more. <code>--labels</code> turns labels on. <code>--filter</code> sets the SQL where clause. <code>--filter ''</code> clears it.</td></tr>
     <tr><td><code>screenshot &lt;file.png&gt;</code></td><td>Writes a PNG of the map. The PNG has no legend.</td></tr>
     <tr><td><code>clear</code></td><td>Removes all layers. The basemap goes back to the start basemap. The legend hides.</td></tr>
     <tr><td><code>login [--portal-url] [--client-id] [--redirect-uri]</code></td><td>Signs in to a portal. See <a href="#login">Sign in</a>.</td></tr>
@@ -504,9 +504,9 @@ mappane/bin/map-command save-webmap "Austin sites"</code></pre>
   <li><code>login</code> prints the sign-in URL on standard error. Open the URL yourself if no browser opens.</li>
   <li>Only one <code>login</code> can wait at a time, because it listens on port 8766. Use <code>--redirect-uri</code> or <code>MAP_PANE_REDIRECT_URI</code> for a different loopback port.</li>
   <li>Use the final portal URL. Requests that contain credentials do not follow redirects.</li>
-  <li>The sign-in stays with the map you selected at the start. Only a page that confirmed the current sign-in can save the map.</li>
+  <li>The sign-in stays with the map you selected at the start. Only a page that confirmed the current sign-in and applied all saved changes can save the map. If no page qualifies, wait for the layers to load or reload the map. If the file or URL of a layer on the map is gone, use <code>clear</code> and add the data again.</li>
   <li>Pages that open later get the sign-in from the bridge. After a bridge restart, sign in again.</li>
-  <li>A save runs on one page only. If that page disconnects during the save, examine the portal before you try again. The item can exist already.</li>
+  <li>A save runs on one page only. A save that expires in the queue does not start. If the page disconnects or the save times out, examine the portal before you try again. The item can exist already.</li>
 </ul>
 <h3>Use the arcctl sign-in</h3>
 <p>If you use arcctl, you can sign in one time. The map then uses the arcctl session.</p>
@@ -645,10 +645,10 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
   <tbody>
     <tr><td><code>GET /</code> and the page files</td><td>page</td><td>The page files, read one time at start. No other path is served.</td></tr>
     <tr><td><code>GET /api/start</code></td><td>page</td><td>The start view from the <code>MAP_PANE_*</code> variables.</td></tr>
-    <tr><td><code>GET /api/info</code></td><td>CLI, launcher</td><td><code>{url, page, pid, socket}</code>. Over TCP, <code>socket</code> is <code>null</code> and there is no <code>page</code>.</td></tr>
-    <tr><td><code>GET /events</code></td><td>page</td><td>Server-sent events: the page version, then <code>reset</code>, the log and the last view for a new page, then live commands. Ids are <code>&lt;epoch&gt;:&lt;n&gt;:&lt;login id&gt;</code>, so a page that connects again gets only what it missed.</td></tr>
+    <tr><td><code>GET /api/info</code></td><td>CLI, launcher</td><td><code>{url, page, pid, socket, instance}</code>. Over TCP, <code>socket</code> is <code>null</code> and the bridge omits <code>page</code> and <code>instance</code>.</td></tr>
+    <tr><td><code>GET /events</code></td><td>page</td><td>Server-sent events: the page version, then <code>reset</code>, the log and the last view for a new page, then live commands. Ids are <code>&lt;epoch&gt;:&lt;n&gt;:&lt;login id&gt;</code>, where the login ID changes only after the page confirms the login.</td></tr>
     <tr><td><code>POST /cmd {op, args}</code></td><td>CLI</td><td>Sends a command to each page (<code>save_webmap</code>: one page only). The first <code>ok</code> answer is the result. An error is the result only when each page failed. <code>503 noPage</code> when no page is open.</td></tr>
-    <tr><td><code>POST /ack</code>, <code>POST /state</code></td><td>page</td><td>The answer to a command, or a manual change, with the map state of the page. The bridge ignores older snapshots. Manual changes include the last command or reset number in <code>stateId</code>.</td></tr>
+    <tr><td><code>POST /ack</code>, <code>POST /state</code></td><td>page</td><td>The answer to a command, or a manual change, with the map state of the page. After replay, the page reports the IDs of the changes it applied. The bridge ignores older snapshots. A save does not change the state number. Manual changes include the last command or reset number in <code>stateId</code>.</td></tr>
     <tr><td><code>POST /clear</code></td><td>CLI</td><td>Empties the log, starts a new epoch, sends <code>reset</code> to each page, revokes local file URLs and deletes inline GeoJSON files. The bridge discards incomplete GeoPackage imports.</td></tr>
     <tr><td><code>GET/HEAD /files/&lt;uuid&gt;/&lt;name&gt;</code></td><td>page</td><td>A local file from a <code>path</code> argument. Range requests work for GeoParquet. HEAD sends headers without reading the file body.</td></tr>
   </tbody>
@@ -702,7 +702,7 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
     <tr><td><code>PORT</code></td><td><code>0</code></td><td>launcher</td><td>Port of a bridge that the launcher starts. <code>0</code> is a free port.</td></tr>
     <tr><td><code>MAP_PANE_DPR</code></td><td>auto</td><td>pane</td><td>Terminal pixels for each CSS pixel. The pane finds it from the cell height: 2 on Retina, 1 on other screens. It finds it again when the window moves to another screen. Set it only if the map shows at the wrong size (for example, with a very large font).</td></tr>
     <tr><td><code>CHROME</code></td><td>Chrome in <code>/Applications</code> on macOS, Chrome or Chromium in <code>/usr/bin</code> on Linux</td><td>pane</td><td>Chrome binary. <code>chrome-headless-shell</code> also works.</td></tr>
-    <tr><td><code>MAP_PANE_SOCKET</code></td><td>the newest bridge</td><td>CLI</td><td>The bridge socket that the CLI uses.</td></tr>
+    <tr><td><code>MAP_PANE_SOCKET</code></td><td>the newest bridge</td><td>CLI</td><td>The socket for the CLI and launcher. If the bridge stopped, unset the variable before you start a new map.</td></tr>
     <tr><td><code>MAP_PANE_PORTAL_URL</code></td><td><code>https://www.arcgis.com</code></td><td><code>login</code></td><td>The portal to sign in to.</td></tr>
     <tr><td><code>MAP_PANE_CLIENT_ID</code></td><td>none</td><td><code>login</code></td><td>OAuth client ID. Required for <code>login</code>.</td></tr>
     <tr><td><code>MAP_PANE_REDIRECT_URI</code></td><td><code>http://127.0.0.1:8766/</code></td><td><code>login</code></td><td>OAuth redirect URI. Register it on the client ID.</td></tr>
@@ -711,7 +711,7 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
     <tr><td><code>MAP_PANE_TOKEN</code></td><td>random</td><td>bridge</td><td>The bridge key. TCP callers send it as <code>?k=</code> or in <code>x-map-pane-token</code>.</td></tr>
   </tbody>
 </table></div>
-<p><code>--split</code> sends <code>CHROME</code>, <code>MAP_PANE_DPR</code> and the four start-view variables to the new split.</p>
+<p><code>--split</code> and <code>--tab</code> send <code>CHROME</code>, <code>PORT</code>, <code>MAP_PANE_SOCKET</code>, <code>MAP_PANE_DPR</code>, <code>MAP_PANE_TOKEN</code>, <code>MAP_PANE_TIMEOUT_MS</code> and the four start-view variables to the new terminal.</p>
 
 <!-- 18 -->
 <h2 id="limits"><span class="n">18</span>Data rules and limits</h2>
@@ -747,6 +747,7 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
     <tr><td><code>--split</code> does nothing.</td><td>macOS refused the automation permission.</td><td>In System Settings, open Privacy &amp; Security, then Automation. Let your terminal control Ghostty.</td></tr>
     <tr><td class="wrap"><code>No running map found</code></td><td>No bridge runs, or <code>TMPDIR</code> is different.</td><td>Type <code>mappane/bin/map-pane --split</code>, or set <code>MAP_PANE_SOCKET</code>.</td></tr>
     <tr><td class="wrap"><code>No map page is open</code></td><td>The bridge runs, but no page shows the map.</td><td>Type <code>mappane/bin/map-pane --split</code> or <code>--browser</code>.</td></tr>
+    <tr><td class="wrap"><code>the map did not answer</code>, with six or more map tabs open</td><td>A browser allows six connections to the map. Each tab uses one.</td><td>Close some map tabs. <code>--browser</code> opens a new tab each time.</td></tr>
     <tr><td class="wrap"><code>needs a sign-in</code></td><td>A basemap style or <code>save-webmap</code> with no token.</td><td>Type <code>mappane/bin/map-command login</code>.</td></tr>
     <tr><td class="wrap"><code>Port 8766 is busy</code></td><td>A different <code>login</code> waits.</td><td>Complete it, or use <code>--redirect-uri</code>.</td></tr>
     <tr><td class="wrap"><code>connect EPERM</code> in Codex</td><td>The sandbox blocks the socket.</td><td>Add <code>-c sandbox_workspace_write.network_access=true</code>.</td></tr>
@@ -778,7 +779,7 @@ claude plugin validate .                   # Claude marketplace and skill-only p
   <li>The Claude Code plugin, the Codex plugin and the Pi package have one version. Change the three versions together.</li>
 </ul>
 
-<footer>map-pane 0.6.9 · MIT license · github.com/mraad/map-pane · ArcGIS is a trademark of Esri. This project is not affiliated with Esri.</footer>
+<footer>map-pane 0.6.10 · MIT license · github.com/mraad/map-pane · ArcGIS is a trademark of Esri. This project is not affiliated with Esri.</footer>
 </main>
 </body>
 </html>
