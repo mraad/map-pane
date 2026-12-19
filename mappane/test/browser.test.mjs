@@ -33,7 +33,16 @@ test("--browser starts a detached bridge once, opens its page, and --close stops
   process.kill(pid, 0);
   assert.equal(JSON.parse((await launch("--browser")).stdout).url, first.url);
   assert.equal(JSON.parse(readFileSync(state, "utf8")).pid, pid);
-  assert.deepEqual(readFileSync(join(tmp, opener + ".log"), "utf8").trim().split("\n"), [first.url, first.url]);
+  // The browser gets a link that works once: its command line must not show the key.
+  const links = readFileSync(join(tmp, opener + ".log"), "utf8").trim().split("\n");
+  assert.equal(new Set(links).size, 2);
+  for (const link of links) {
+    assert.match(link, /^http:\/\/127\.0\.0\.1:\d+\/open\/[0-9a-f]{32}$/);
+    const response = await fetch(link, { redirect: "manual" });
+    assert.equal(response.status, 302);
+    assert.equal(new URL(response.headers.get("location"), link).href, first.url);
+    assert.equal((await fetch(link, { redirect: "manual" })).status, 403, "used");
+  }
 
   // A sandbox blocks the opener: the map runs on, and the launcher says what to open.
   writeFileSync(join(tmp, opener), "#!/bin/sh\nexit 1\n");

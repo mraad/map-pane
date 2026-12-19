@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { dprOf, kittyFrame, parseInput, toCdp } from "./lib.mjs";
 import { chromePath, gpuFlags, IS_WINDOWS, keychainFlags } from "../cli/platform.mjs";
 
@@ -30,6 +31,8 @@ const CHROME_FLAGS = [
 ];
 
 // Start headless Chrome on a throwaway profile and open url. Returns a small CDP client.
+// CDP runs over a pipe (Chrome's fds 3 and 4, messages end in NUL), not a port: any local account can connect to a
+// port, read the page URL with the bridge key and drive the page.
 // scale: device pixels per CSS pixel. Screencast frames follow it only when Chrome starts with it:
 // Emulation.setDeviceMetricsOverride's deviceScaleFactor leaves them at CSS size.
 export async function openPage(url, { signal, timeout = 15_000, scale = 1 } = {}) {
@@ -38,14 +41,53 @@ export async function openPage(url, { signal, timeout = 15_000, scale = 1 } = {}
   const profile = mkdtempSync(join(tmpdir(), "map-pane-"));
   const chrome = spawn(
     CHROME,
-    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, ...CHROME_FLAGS, `--force-device-scale-factor=${scale}`, "--hide-scrollbars", "about:blank"],
+    ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`, ...CHROME_FLAGS, `--force-device-scale-factor=${scale}`, "--hide-scrollbars", "about:blank"],
     // TMPDIR inside the profile: Linux Chrome leaves org.chromium.Chromium.* temp files that a SIGKILL never removes.
     // detached: its own process group, so close() can kill the helper processes too (POSIX only).
-    { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, TMPDIR: profile }, detached: !IS_WINDOWS },
+    { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], env: { ...process.env, TMPDIR: profile }, detached: !IS_WINDOWS },
   );
-  let ws;
+  const [, , , toChrome, fromChrome] = chrome.stdio;
+  let lastId = 0, session, connected = true;
+  const pending = new Map();
+  const handlers = {};
+  const disconnect = () => {
+    if (!connected) return;
+    connected = false;
+    for (const { fail } of pending.values()) fail(new Error("Chrome closed"));
+    pending.clear();
+    handlers.close?.();
+  };
+  const request = (method, params, sessionId) =>
+    new Promise((ok, fail) => {
+      if (!connected) return fail(new Error("Chrome closed"));
+      pending.set(++lastId, { ok, fail });
+      toChrome.write(`${JSON.stringify({ id: lastId, method, params, sessionId })}\0`);
+    });
+  const onMessage = (msg) => {
+    if (!msg.id) {
+      if (msg.method === "Target.detachedFromTarget" && msg.params.sessionId === session) return disconnect();
+      return msg.sessionId === session && handlers[msg.method]?.(msg.params);
+    }
+    const reply = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) reply?.fail(new Error(msg.error.message));
+    else reply?.ok(msg.result);
+  };
+  let partial = "";
+  fromChrome.setEncoding("utf8");
+  fromChrome.on("data", (chunk) => {
+    const [head, ...rest] = chunk.split("\0");
+    partial += head;
+    for (const next of rest) {
+      const message = partial;
+      partial = next;
+      onMessage(JSON.parse(message));
+    }
+  });
+  fromChrome.on("close", disconnect);
+  for (const pipe of [toChrome, fromChrome]) pipe.on("error", disconnect); // Chrome died: a write gets EPIPE
   const close = () => {
-    ws?.close();
+    disconnect();
     // SIGKILL: a graceful shutdown still writes to the profile while it is deleted. The whole group: on Linux the
     // helper processes outlive the main one and recreate the profile after it is deleted.
     try { process.kill(-chrome.pid, "SIGKILL"); } catch { chrome.kill("SIGKILL"); }
@@ -58,50 +100,28 @@ export async function openPage(url, { signal, timeout = 15_000, scale = 1 } = {}
   });
   const wait = (promise) => Promise.race([promise, cancelled]);
   try {
-    const port = await wait(new Promise((ok, fail) => {
-      let log = "";
-      const onData = (d) => {
-        log += d;
-        const m = log.match(/DevTools listening on ws:\/\/[^:]+:(\d+)/);
-        if (!m) return;
-        chrome.stderr.off("data", onData);
-        chrome.stderr.resume(); // keep draining, or Chrome can block on a full pipe
-        ok(m[1]);
-      };
-      chrome.stderr.on("data", onData);
+    let log = "";
+    const onData = (d) => { log += d; };
+    chrome.stderr.on("data", onData);
+    const failed = new Promise((_, fail) => {
       chrome.on("error", (e) => fail(new Error(`cannot start Chrome at ${CHROME}: ${e.message}`)));
-      chrome.on("exit", (code) => fail(new Error(`Chrome exited with code ${code}: ${log}`)));
-    }));
-    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: startup })).json();
-    const target = targets.find(({ type }) => type === "page");
-    ws = new WebSocket(target.webSocketDebuggerUrl);
-    await wait(new Promise((ok, fail) => {
-      ws.onopen = ok;
-      ws.onerror = () => fail(new Error("cannot connect to Chrome DevTools"));
-    }));
-
-    let lastId = 0;
-    const pending = new Map();
-    const handlers = {};
-    ws.onmessage = ({ data }) => {
-      const msg = JSON.parse(data);
-      if (!msg.id) return handlers[msg.method]?.(msg.params);
-      const { ok, fail } = pending.get(msg.id);
-      pending.delete(msg.id);
-      if (msg.error) fail(new Error(msg.error.message));
-      else ok(msg.result);
-    };
-    ws.onclose = () => {
-      for (const { fail } of pending.values()) fail(new Error("Chrome closed"));
-      pending.clear();
-      handlers.close?.();
-    };
-    const send = (method, params = {}) =>
-      new Promise((ok, fail) => {
-        if (ws.readyState !== WebSocket.OPEN) return fail(new Error("Chrome closed"));
-        pending.set(++lastId, { ok, fail });
-        ws.send(JSON.stringify({ id: lastId, method, params }));
-      });
+      // close, not exit: stderr is complete then.
+      chrome.on("close", (code) => fail(new Error(`Chrome exited with code ${code}: ${log}`)));
+    });
+    failed.catch(() => {}); // after the start, the pipe reports a Chrome that dies
+    // Chrome that dies at startup also closes the pipe: wait for `failed`, which says why.
+    const attached = (async () => {
+      for (;;) {
+        const { targetInfos } = await request("Target.getTargets");
+        const target = targetInfos.find(({ type }) => type === "page");
+        if (target) return (await request("Target.attachToTarget", { targetId: target.targetId, flatten: true })).sessionId;
+        await sleep(20); // Chrome can answer before its first tab exists
+      }
+    })().catch((error) => (connected ? Promise.reject(error) : failed));
+    session = await wait(Promise.race([attached, failed]));
+    chrome.stderr.off("data", onData);
+    chrome.stderr.resume(); // keep draining, or Chrome can block on a full pipe
+    const send = (method, params = {}) => request(method, params, session);
     // Navigate over CDP so the URL keeps its #fragment.
     await wait(send("Page.navigate", { url }));
     return {
@@ -121,9 +141,11 @@ export async function openPage(url, { signal, timeout = 15_000, scale = 1 } = {}
 }
 
 async function main() {
-  const url = process.argv[2];
+  // The launcher passes the URL in the environment: it holds the bridge key, and other accounts can read a command line.
+  const url = process.argv[2] ?? process.env.MAP_PANE_URL;
+  delete process.env.MAP_PANE_URL;
   if (!url) {
-    console.error("usage: pane.mjs <url>");
+    console.error("usage: pane.mjs <url> (or MAP_PANE_URL)");
     process.exit(1);
   }
   // Terminal pixels per CSS pixel: MAP_PANE_DPR, else worked out from each size report (dprOf).

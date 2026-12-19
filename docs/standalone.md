@@ -148,7 +148,7 @@ mappane/bin/map-command js 'return map.layers.map(l => l.title).toArray()' --rea
 Each character outside ASCII letters, digits and `_` becomes `_`.
 For example, `population (millions)` becomes `population__millions_`.
 A name that starts with a digit gets an initial `_`. An empty name becomes `field`.
-The name `__oid` is reserved. Underscores are added until each name is unique.
+The names `__oid` and `__proto__` are reserved. Names that differ only by capitals are not unique. Underscores are added until each name is unique: `__proto__` becomes `__proto___`, and `ID` after `id` becomes `ID_`.
 Properties with only null values make no field. The alias keeps the original name.
 A property with only numbers becomes a `double` field. Other properties become `string` fields.
 
@@ -228,7 +228,7 @@ mappane/bin/map-command basemap arcgis/navigation
 - Only one `login` can wait at a time, because it listens on port 8766. Use `--redirect-uri` or `MAP_PANE_REDIRECT_URI` for another loopback port.
 - Pages that open later get the sign-in from the bridge. After a bridge restart, sign in again.
 - Login stays with the map selected at the start. Use the final portal URL. Requests that carry credentials refuse redirects.
-- A save runs on one page that confirmed the current login and applied every saved map change. If no page qualifies, wait for loading to finish or reload the map. If the file or URL of a layer on the map is gone, only `clear` recovers. The save keeps filters on local feature layers.
+- A save runs on one page that confirmed the current login and applied every saved map change. If no page qualifies, wait for loading to finish or reload the map. The error names each change that did not load. If the file or URL of a layer is gone, remove the layer by the id in the error (`remove L5`). The save keeps filters on local feature layers.
 - A save that expires in the queue never starts. If a save times out or disconnects after it starts, check the portal before retrying. The item may already exist.
 
 ### Use the arcctl sign-in

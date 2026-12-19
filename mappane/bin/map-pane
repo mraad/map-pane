@@ -8,6 +8,13 @@
 set -euo pipefail
 # --split hands the caller's PATH over in MAP_PANE_PATH: shell startup files can replace PATH.
 if [ -n "${MAP_PANE_PATH:-}" ]; then PATH="$MAP_PANE_PATH"; unset MAP_PANE_PATH; fi
+# The bridge key arrives in an owner-only file: other accounts can read the command lines that carry the settings.
+if [ -n "${MAP_PANE_TOKEN_FILE:-}" ]; then
+  MAP_PANE_TOKEN="$(cat "$MAP_PANE_TOKEN_FILE")"
+  rm -f "$MAP_PANE_TOKEN_FILE"
+  export MAP_PANE_TOKEN
+  unset MAP_PANE_TOKEN_FILE
+fi
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 # Windows (Git Bash, MSYS): ps and osascript are missing or differ; the Node launcher does the same job.
 OS="$(uname -s)"
@@ -26,16 +33,24 @@ if [ "${1:-}" = "--close" ]; then
   exit 0
 fi
 
+add_token() {
+  if [ -n "${MAP_PANE_TOKEN:-}" ]; then
+    TOKEN_FILE="$(mktemp)" # mode 0600
+    printf '%s' "$MAP_PANE_TOKEN" > "$TOKEN_FILE"
+    ARGS+=("MAP_PANE_TOKEN_FILE=$TOKEN_FILE")
+  fi
+}
 if [[ "${1:-}" = --tab || "${1:-}" = --split ]]; then
   # The running Ghostty instance can have a different environment from this shell.
   ARGS=("PATH=$PATH")
-  for VAR in CHROME MAP_PANE_SOCKET MAP_PANE_DPR MAP_PANE_BASEMAP MAP_PANE_CENTER MAP_PANE_ZOOM MAP_PANE_EXTENT PORT MAP_PANE_TOKEN MAP_PANE_TIMEOUT_MS TMPDIR; do
+  for VAR in CHROME MAP_PANE_SOCKET MAP_PANE_DPR MAP_PANE_BASEMAP MAP_PANE_CENTER MAP_PANE_ZOOM MAP_PANE_EXTENT PORT MAP_PANE_TIMEOUT_MS TMPDIR; do
     if [ -n "${!VAR:-}" ]; then ARGS+=("$VAR=${!VAR}"); fi
   done
 fi
 
 if [ "${1:-}" = "--tab" ]; then
   if [ "$OS" != Linux ]; then echo "map-pane: --tab needs Linux and Ghostty 1.4+; use --split on macOS" >&2; exit 1; fi
+  add_token
   exec ghostty +new-tab -e env "${ARGS[@]}" "$DIR/bin/map-pane"
 fi
 
@@ -58,6 +73,7 @@ if [ "${1:-}" = "--split" ]; then
     if [ -n "$T" ] && [ "$T" != "??" ]; then TTY="/dev/$T"; break; fi
     PID="$(ps -o ppid= -p "$PID" | tr -d ' ')"
   done
+  add_token
   exec osascript - "exec $(printf %q "$DIR/bin/map-pane")" "$TTY" "$SIDE" "${ARGS[@]}" "MAP_PANE_PATH=$PATH" <<'APPLESCRIPT'
 on run argv
   tell application "Ghostty"

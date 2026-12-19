@@ -216,7 +216,7 @@ Full guide (helper, recipes, worked example, API reference): `../../../docs/code
   a session that cannot renew, or a `--portal-url` other than the session's portal. Prefer it when arcctl is signed in.
 - The token lives in the open map pages and in bridge memory, never on disk: a page that opens later is signed in too, a bridge restart loses it; run `login` again.
 - Login stays on the selected bridge. Use the final portal URL because credential requests refuse redirects.
-- Only a page that confirmed the current login and applied all retained changes can save. If no page qualifies, wait for loading to finish or reload the map. If the file or URL of a layer on the map is gone, only `clear` recovers (it removes every layer: ask first). `save-webmap` prints the item id and URL. Avoid `<` and `>` in layer titles; the portal strips them.
+- Only a page that confirmed the current login and applied all retained changes can save. If no page qualifies, wait for loading to finish or reload the map. The error names each change that did not load; if the file or URL of a layer is gone, `remove` it by the id in the error, even though no page shows it. `save-webmap` prints the item id and URL. Avoid `<` and `>` in layer titles; the portal strips them.
 
 ## Data behavior and limits
 

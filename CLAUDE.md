@@ -39,13 +39,14 @@ Suites: `mappane/web/server.test.mjs` (bridge over TCP, OS-assigned ports), `map
 
 - The bridge serves only the files in `PAGE_FILES` (`server.mjs`); a new page file must be added there.
 - Bridge TCP: only `Host: 127.0.0.1:<bound port>`, no foreign `Origin`, no cross-site `Sec-Fetch-Site`; every route but the page files,
-  `/api/start`, `/api/info` and `/files` needs the bridge key (`?k=` or `x-map-pane-token`; `MAP_PANE_TOKEN`, else random), since `/events`
+  `/api/start`, `/api/info`, `/files` and the one-time `/open/` links needs the bridge key (`?k=` or `x-map-pane-token`; `MAP_PANE_TOKEN`, else random), since `/events`
   carries the login token and `/cmd` runs code. The page URL (`page:` stdout line, socket `/api/info`) carries it. The socket skips all (mode 0600). Keep them all.
 - `login` is excluded from the command log (`UNLOGGED_OPS` in `server.mjs`). The last successful login lives in bridge memory (`lastLogin`) and is replayed first to each new page. Log new ops that change the map. Add ops that only read or move the view to `UNLOGGED_OPS`.
 - `run_js` (`ops.run_js` in `app.js`, CLI `js`): logged unless `readOnly: true`; the page deadline (60 s at most, counted from the command's arrival, not from its turn in the queue) must stay under the bridge's `TIMEOUT_MS.run_js`; a `run_js` that timed out at the bridge is dropped from the log (it froze its page). The e2e suite runs every `js` code block of `docs/run-js.md` in order (a first line `// readOnly` marks a read-only one) and checks the count: keep the blocks runnable. Keep `docs/run-js.md` and the skill's "Run JavaScript" section in step.
 - The bridge names logged layers (`L<n>`); every op that adds layers must use the `layerId` it gets.
 - The bridge reads page files once; a page change needs a bridge restart. `__PAGE_VERSION__` makes open pages reload.
 - `web/app.js` sets `window.view`; e2e tests use it.
+- Never put the bridge key (or a URL with it) on a command line, and never open a DevTools port: other local accounts can read both.
 - Kitty pane: ack screencast frames in the `stdout.write` callback; frames use `q=2`; `quit()` cleans up on every exit path.
 - `--split` uses `initial input` + `exec`, and targets the launcher's tty. Settings go in `environment variables`, never the typed line (macOS drops a canonical-mode line over 1024 bytes).
 - Windows: no `process.getuid`, no Unix socket, no signals. Keep `ownerId()`, the named pipe + registry file, and `/shutdown` (socket only). `launch.test.mjs` runs on every platform; keep it free of bash.

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +34,16 @@ test("openPage reuses the initial tab and preserves URL fragments", { timeout: 2
     const { result } = await page.send("Runtime.evaluate", { expression: "location.hash" });
     assert.equal(result.value, "#fragment");
   }, { timeout: 5000 });
+});
+
+test("Chrome is driven over a pipe, with no DevTools port that another account could use", { timeout: 20_000 }, async (t) => {
+  const page = await openPage("about:blank");
+  t.after(() => page.close());
+  const chrome = execFileSync("ps", ["-axww", "-o", "ppid=,args="], { encoding: "utf8" }).split("\n")
+    .filter((line) => Number(line.trim().split(" ")[0]) === process.pid && line.includes("--user-data-dir="));
+  assert.equal(chrome.length, 1);
+  assert.match(chrome[0], /--remote-debugging-pipe/);
+  assert.doesNotMatch(chrome[0], /--remote-debugging-port/);
 });
 
 test("openPage rejects pending and future requests after disconnect", { timeout: 5000 }, async (t) => {

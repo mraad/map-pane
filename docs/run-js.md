@@ -64,7 +64,7 @@ This is how a Ghostty split and a browser tab show the same map.
   But it can still complete on the page that ran it, and then that page shows a change that new pages do not get.
   Examine the map (`extent`, or a read-only `js`) before you send the code again.
 - Code that blocks the page (a loop that never ends) gets no answer. After 65 s the command fails and the code is not saved.
-- When more than one page is open, each page runs the code. The first page that succeeds gives the answer. A page that opens during a script skips that script and does not delay its error response.
+- When more than one page is open, each page runs the code. The first page that succeeds gives the answer. A page that opens during a script skips that script and does not delay its error response. If the script succeeds, that page builds the map again from the log, with the script.
 - **Code that writes to a service or portal** (`applyEdits`, item updates): use `--read-only`, and keep only one map page open.
   Saved code runs again on each new page, and each open page runs the code, so each run writes again.
   A write that completes before a throw is not undone. Check the service for it before you send the code again.

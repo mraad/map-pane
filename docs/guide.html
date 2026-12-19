@@ -93,7 +93,7 @@ html { scroll-behavior: smooth; }
 
 <main>
 <header class="doc">
-  <div class="docid"><span>map-pane</span><span>Version 0.6.10</span><span>ArcGIS Maps SDK for JavaScript 6.0</span><span>Written in ASD-STE100 style</span></div>
+  <div class="docid"><span>map-pane</span><span>Version 0.6.11</span><span>ArcGIS Maps SDK for JavaScript 6.0</span><span>Written in ASD-STE100 style</span></div>
   <h1>map-pane <span>Manual</span></h1>
   <p class="lede">map-pane is a live web map. An agent controls the map from the terminal. You can control it from the terminal too. This manual tells you how to install, start, use and stop the map.</p>
 </header>
@@ -361,7 +361,7 @@ mappane/bin/map-command zoom</code></pre>
   <li>Each property name becomes a safe field name.</li>
   <li>Each character that is not an ASCII letter, a digit or <code>_</code> becomes <code>_</code>. For example, <code>population (millions)</code> becomes <code>population__millions_</code>.</li>
   <li>A name that starts with a digit gets an initial <code>_</code>. An empty name becomes <code>field</code>.</li>
-  <li>The name <code>__oid</code> is reserved. Underscores are added until each name is unique.</li>
+  <li>The names <code>__oid</code> and <code>__proto__</code> are reserved. Names that differ only by capitals are not unique. Underscores are added until each name is unique: <code>__proto__</code> becomes <code>__proto___</code>, and <code>ID</code> after <code>id</code> becomes <code>ID_</code>.</li>
   <li>A property with only null values makes no field. The alias keeps the original name.</li>
   <li>A property with only numbers becomes a <code>double</code> field. Other properties become <code>string</code> fields.</li>
 </ul>
@@ -504,7 +504,7 @@ mappane/bin/map-command save-webmap "Austin sites"</code></pre>
   <li><code>login</code> prints the sign-in URL on standard error. Open the URL yourself if no browser opens.</li>
   <li>Only one <code>login</code> can wait at a time, because it listens on port 8766. Use <code>--redirect-uri</code> or <code>MAP_PANE_REDIRECT_URI</code> for a different loopback port.</li>
   <li>Use the final portal URL. Requests that contain credentials do not follow redirects.</li>
-  <li>The sign-in stays with the map you selected at the start. Only a page that confirmed the current sign-in and applied all saved changes can save the map. If no page qualifies, wait for the layers to load or reload the map. If the file or URL of a layer on the map is gone, use <code>clear</code> and add the data again.</li>
+  <li>The sign-in stays with the map you selected at the start. Only a page that confirmed the current sign-in and applied all saved changes can save the map. If no page qualifies, wait for the layers to load or reload the map. The error names each change that did not load. If the file or URL of a layer is gone, remove the layer by the id in the error (<code>remove L5</code>).</li>
   <li>Pages that open later get the sign-in from the bridge. After a bridge restart, sign in again.</li>
   <li>A save runs on one page only. A save that expires in the queue does not start. If the page disconnects or the save times out, examine the portal before you try again. The item can exist already.</li>
 </ul>
@@ -670,7 +670,7 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
   <li>The bridge gives each logged layer the id <code>L&lt;n&gt;</code> (<code>L&lt;n&gt;-&lt;i&gt;</code> for a <code>graphics</code> op with many tables). The ids are the same on each page.</li>
   <li>A command that timed out stays in the log, because a page can still complete it. A <code>run_js</code> command that timed out leaves the log, because it blocked its page.</li>
   <li>A live command carries <code>expiresAt</code>, the bridge deadline. The page stops <code>run_js</code> code 2 s before that time.</li>
-  <li>A page that connects while a <code>run_js</code> command is pending skips that command. The bridge does not wait for an answer from that page.</li>
+  <li>A page that connects while a <code>run_js</code> command is pending skips that command. The bridge does not wait for an answer from that page. If the command succeeds, that page builds the map again from the log.</li>
   <li>Inline GeoJSON and screenshots go to a temporary folder. The bridge deletes the folder when it stops.</li>
   <li>The bridge hashes the page files into a page version. A page with a different version reloads itself.</li>
 </ul>
@@ -779,7 +779,7 @@ claude plugin validate .                   # Claude marketplace and skill-only p
   <li>The Claude Code plugin, the Codex plugin and the Pi package have one version. Change the three versions together.</li>
 </ul>
 
-<footer>map-pane 0.6.10 · MIT license · github.com/mraad/map-pane · ArcGIS is a trademark of Esri. This project is not affiliated with Esri.</footer>
+<footer>map-pane 0.6.11 · MIT license · github.com/mraad/map-pane · ArcGIS is a trademark of Esri. This project is not affiliated with Esri.</footer>
 </main>
 </body>
 </html>

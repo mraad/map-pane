@@ -370,6 +370,23 @@ test("a removed layer whose file is gone does not block saving after a reload", 
   await t.waitFor(() => assert.rejects(command({ command: "save-webmap", title: "After reload" }),
     (err) => !/applied all map changes|confirmed the current sign-in|No map page/.test(err.message)), { interval: 500, timeout: 20_000 });
   assert.deepEqual(await evaluate("view.map.layers.toArray().map((l) => [l.title, l.opacity])"), [["Gone", 1]]);
+
+  // Still on the map when its file goes: the save names it, and remove works although no page has it.
+  await bridge().clear();
+  for (const title of ["A", "B"]) await command({ command: "graphics", title, data: { type: "Point", coordinates: [1, 2] } });
+  copyFileSync(join(ROOT, "../examples/cities.geojson"), file);
+  const { layerId: lost } = await bridge().command({ op: "add_layer", args: { type: "geojson", path: file, title: "Lost", zoomTo: false } });
+  await command({ command: "graphics", title: "C", data: { type: "Point", coordinates: [1, 2] } });
+  await command({ command: "reorder", layer: "A", position: 2 }); // B, Lost, A, C: without Lost, index 2 would be after C
+  rmSync(file);
+  await evaluate("window.old = true");
+  await page.send("Page.reload");
+  await until(t, "!window.old && window.view?.ready && view.map.layers.length === 3", "the map is replayed");
+  const save = () => command({ command: "save-webmap", title: "Lost" }).then(() => "", (err) => err.message);
+  await t.waitFor(async () => assert.ok((await save()).includes(`${lost} (gone.geojson)`)), { interval: 500, timeout: 20_000 });
+  assert.deepEqual(await evaluate("view.map.layers.toArray().map((l) => l.title)"), ["B", "A", "C"]);
+  assert.deepEqual(await command({ command: "remove", layer: lost }), { removed: lost });
+  assert.doesNotMatch(await save(), /applied all map changes/);
 });
 
 test("zoom with no layer honours filters; add_graphic polygons get ArcGIS ring order", async () => {
