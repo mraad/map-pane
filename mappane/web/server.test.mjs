@@ -271,7 +271,17 @@ test('a page that opens while run_js is pending does not run it; other pending c
   try {
     await fresh.until(() => fresh.syncs.length)
     assert.ok(!fresh.messages.some(m => m.args?.code === 'slow()'), 'the pending run_js is not replayed')
+    const later = cmd('add_graphic', { geometry: { type: 'Point', coordinates: [1, 1] }, layer: 'After slow' })
     assert.equal((await running).status, 200)
+    await later
+    // It succeeded: the page that skipped it rebuilds the map in log order.
+    await fresh.until(() => fresh.syncs.length === 2)
+    const again = fresh.messages.slice(fresh.messages.findLastIndex(m => m.op === 'reset'))
+    const at = find => again.findIndex(find)
+    assert.ok(at(m => m.replay && m.args?.code === 'slow()') > 0)
+    assert.ok(at(m => m.args?.layer === 'After slow') > at(m => m.args?.code === 'slow()'), 'in log order')
+    assert.equal(busy.messages.filter(m => m.op === 'reset').length, 1, 'the page that ran it is left alone')
+    assert.match(fresh.ids[fresh.messages.findLastIndex(m => m.op === 'reset')], /:0:\d+$/, 'a drop during the replay restarts it')
   } finally {
     busy.close()
     fresh.close()
@@ -438,6 +448,43 @@ test('a removed layer whose source is gone does not block the save on a new page
   assert.match((await save()).error, /applied all map changes/)
   await confirm(fresh, [second], port)
   assert.equal((await save()).status, 200, 'the first add was never confirmed, and need not be')
+})
+
+test('a layer that no page can load is named by the save and can be removed', async t => {
+  const own = await startBridge()
+  t.after(() => stopBridge(own))
+  const { port } = own
+  // Adds load on the first page only, as if the URL went away; nobody else has the layer to remove.
+  const answers = { add_layer: { ok: true, result: {} }, set_basemap: { ok: true, result: {} }, reorder_layer: { ok: true, result: { layerId: 'L9', order: ['L9', 'L8'] } } }
+  const first = page({ port, answer: m => answers[m.op] ?? { ok: true, result: {} } })
+  await first.ready
+  await cmd('login', {}, port)
+  await cmd('set_basemap', { basemap: 'gone' }, port)
+  await cmd('set_basemap', { basemap: 'osm' }, port)
+  await cmd('add_layer', { type: 'geojson', url: 'https://example.com/a.json?token=secret' }, port)
+  await cmd('reorder_layer', { id: 'Nine', index: 1 }, port)
+  const { id } = first.messages.find(m => m.op === 'add_layer')
+  first.close()
+  const fresh = page({ port, answer: m => (m.op === 'remove_layer' ? { ok: false, error: 'no layer' } : { ok: true, result: {} }) })
+  t.after(() => fresh.close())
+  await fresh.until(() => fresh.syncs.length)
+  const reorder = fresh.messages.find(m => m.op === 'reorder_layer')
+  assert.deepEqual(reorder.args, { id: 'L9', index: 1, order: ['L9', 'L8'] }, 'replayed by the order it gave')
+  const osm = fresh.messages.find(m => m.args?.basemap === 'osm').id
+  await call('POST', '/ack', { port, body: { tab: fresh.syncs[0].tab, ok: true, loginId: fresh.messages.find(m => m.op === 'login').loginId } })
+  await confirm(fresh, [osm, reorder.id], port)
+  const save = () => cmd('save_webmap', {}, port)
+  const { error } = await save()
+  assert.ok(error.includes(`map changes: L${id} (https://example.com/a.json). `), error) // not the replaced basemap, no token
+  assert.ok(error.includes(`remove L${id}`))
+  assert.equal((await cmd('remove_layer', { id: 'L999' }, port)).status, 422, 'an unknown id is still an error')
+  const removed = await cmd('remove_layer', { id: `L${id}` }, port)
+  assert.deepEqual([removed.status, removed.result], [200, { removed: `L${id}` }])
+  assert.equal((await save()).status, 200)
+  const later = page({ port })
+  t.after(() => later.close())
+  await later.until(() => later.syncs.length)
+  assert.ok(!later.messages.some(m => ['add_layer', 'remove_layer'].includes(m.op)))
 })
 
 test('the timeout error names the browser connection limit when six pages are open', async t => {

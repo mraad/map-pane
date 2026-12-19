@@ -99,7 +99,7 @@ async function browser() {
   const info = await locked(async () => {
     const running = await runningBridge();
     // A bridge from before 0.6.5 has no key and no page URL.
-    if (running) return { url: running.page ?? running.url };
+    if (running) return { url: running.page ?? running.url, socket: running.socket };
     const { child, url, page, log, socket } = await startBridge({ detached: true });
     try {
       const { instance } = await request(socket, "/api/info", undefined, AbortSignal.timeout(DISCOVERY_TIMEOUT_MS));
@@ -109,11 +109,16 @@ async function browser() {
       rmSync(log, { force: true });
       throw error;
     }
-    return { url: page };
+    return { url: page, socket };
   });
   // A sandbox can block opening a browser; the map still runs at the URL.
   // MAP_PANE_OPEN=0 skips the opener, as it does for login.
-  if (process.env.MAP_PANE_OPEN !== "0" && !(await openUrl(info.url))) console.error(`map-pane: could not open a browser; open ${info.url} yourself`);
+  if (process.env.MAP_PANE_OPEN !== "0") {
+    // The opener and the browser show the URL on their command lines, where other accounts can read it: open a link
+    // that works once, not the URL with the key. A bridge from before 0.6.11 has no such link.
+    const link = await request(info.socket, "/link", {}, AbortSignal.timeout(DISCOVERY_TIMEOUT_MS)).then((reply) => reply.url, () => info.url);
+    if (!(await openUrl(link))) console.error(`map-pane: could not open a browser; open ${info.url} yourself`);
+  }
   console.log(JSON.stringify({ url: info.url }));
 }
 
@@ -166,7 +171,7 @@ async function pane() {
     // embedded: the page hides its connection badge inside a pane.
     const embedded = new URL(url);
     embedded.searchParams.set("embedded", "1");
-    child = spawn(process.execPath, [PANE, embedded.href], { stdio: "inherit" });
+    child = spawn(process.execPath, [PANE], { stdio: "inherit", env: { ...process.env, MAP_PANE_URL: embedded.href } });
     code = await new Promise((done) => child.on("exit", (status) => done(status ?? 1)));
   }
   if (started) {

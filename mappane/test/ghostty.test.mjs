@@ -1,11 +1,26 @@
 // Exercise the Linux launcher on any Unix host without opening a desktop window.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+
+// The key travels in an owner-only file, never on a command line; the launcher in the new terminal reads and deletes it.
+function readToken(item, launcher, { PATH }) {
+  const [, file] = /^MAP_PANE_TOKEN_FILE=(.+)$/.exec(item);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const bin = mkdtempSync(join(tmpdir(), "ghostty-node-"));
+  try {
+    writeFileSync(join(bin, "node"), '#!/bin/sh\nprintf "%s|%s" "$MAP_PANE_TOKEN" "${MAP_PANE_TOKEN_FILE-unset}"\n', { mode: 0o755 });
+    const env = { PATH: `${bin}:${PATH}`, MAP_PANE_TOKEN_FILE: file };
+    assert.equal(execFileSync(launcher, [], { env, encoding: "utf8" }), "key|unset");
+    assert.ok(!existsSync(file), "the key file is gone");
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+}
 
 test("Linux tab launches the pane with intact environment arguments", { skip: process.platform === "win32" }, (t) => {
   const bin = mkdtempSync(join(tmpdir(), "ghostty-test-"));
@@ -15,7 +30,8 @@ test("Linux tab launches the pane with intact environment arguments", { skip: pr
   const launcher = fileURLToPath(new URL("../bin/map-pane", import.meta.url));
   const env = { PATH: bin + ":" + process.env.PATH, CHROME: "/a path/chrome", PORT: "8123", MAP_PANE_TOKEN: "key", MAP_PANE_TIMEOUT_MS: "20000" };
   const args = execFileSync(launcher, ["--tab"], { env, encoding: "utf8" }).split("\0");
-  assert.deepEqual(args, ["+new-tab", "-e", "env", "PATH=" + env.PATH, "CHROME=" + env.CHROME, "PORT=8123", "MAP_PANE_TOKEN=key", "MAP_PANE_TIMEOUT_MS=20000", launcher, ""]);
+  readToken(args.splice(-3, 1)[0], launcher, env);
+  assert.deepEqual(args, ["+new-tab", "-e", "env", "PATH=" + env.PATH, "CHROME=" + env.CHROME, "PORT=8123", "MAP_PANE_TIMEOUT_MS=20000", launcher, ""]);
 });
 
 test("macOS split types a short line and passes settings as the environment", { skip: process.platform === "win32" }, (t) => {
@@ -30,7 +46,8 @@ test("macOS split types a short line and passes settings as the environment", { 
   const env = { PATH: bin + ":" + process.env.PATH + ":/x".repeat(600), CHROME: "/a path/chrome", PORT: "8123", MAP_PANE_TOKEN: "key", MAP_PANE_TIMEOUT_MS: "20000" };
   const [typed, ...vars] = execFileSync(launcher, ["--split"], { env, encoding: "utf8" }).split("\0");
   assert.ok(typed.length < 1024, typed);
-  assert.deepEqual(vars, ["PATH=" + env.PATH, "CHROME=" + env.CHROME, "PORT=8123", "MAP_PANE_TOKEN=key", "MAP_PANE_TIMEOUT_MS=20000", "MAP_PANE_PATH=" + env.PATH, ""]);
+  readToken(vars.splice(-3, 1)[0], launcher, env);
+  assert.deepEqual(vars, ["PATH=" + env.PATH, "CHROME=" + env.CHROME, "PORT=8123", "MAP_PANE_TIMEOUT_MS=20000", "MAP_PANE_PATH=" + env.PATH, ""]);
   // Startup files that replace PATH (here: no node on it) must not stop the launcher.
   writeFileSync(join(bin, "node"), '#!/bin/sh\nprintf "%s" "$CHROME"\n', { mode: 0o755 });
   const shell = { PATH: "/usr/bin:/bin", MAP_PANE_PATH: env.PATH, CHROME: env.CHROME };

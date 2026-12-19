@@ -12,7 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { request } from "../cli/command.mjs";
-import { chromePath, gpuFlags, IS_WINDOWS, keychainFlags, openerFor, ownerId, windowsPipe } from "../cli/platform.mjs";
+import { chromePath, gpuFlags, IS_WINDOWS, keychainFlags, openerFor, ownerId, windowsPipe, isOwnConnection } from "../cli/platform.mjs";
 
 const run = promisify(execFile);
 
@@ -63,6 +63,18 @@ test("windowsPipe and ownerId make safe names", () => {
 
 const launchEnv = (tmp, socket = "") => ({
   ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, MAP_PANE_SOCKET: socket, MAP_PANE_TOKEN: "", MAP_PANE_OPEN: "0",
+});
+
+test("isOwnConnection tells this user's connection from another's", { skip: IS_WINDOWS && "not checked on Windows" }, async (t) => {
+  const server = net.createServer(() => {}).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const client = net.connect(server.address().port, "127.0.0.1");
+  t.after(() => { client.destroy(); server.close(); });
+  await once(client, "connect");
+  const ports = [client.localPort, server.address().port];
+  assert.equal(await isOwnConnection(...ports), true);
+  assert.equal(await isOwnConnection(...ports, process.getuid() + 1), false);
+  assert.equal(await isOwnConnection(1, ports[1]), false);
 });
 
 test("launch.mjs --browser starts one detached bridge, reuses it, and --close stops it", { timeout: 60000 }, async (t) => {
@@ -193,7 +205,8 @@ test("parallel panes and --browser calls share one bridge", { timeout: 60000 }, 
 import { setTimeout as sleep } from "node:timers/promises";
 if (process.argv[1]?.endsWith("pane.mjs")) {
   const file = ${JSON.stringify(join(tmp, "pane-"))} + process.pid;
-  writeFileSync(file, process.argv[2]);
+  if (process.argv.length > 2) throw new Error("the URL and its key are on the command line");
+  writeFileSync(file, process.env.MAP_PANE_URL);
   while (existsSync(file)) await sleep(50);
   process.exit(0);
 }`);
@@ -245,6 +258,7 @@ test("the bridge refuses /shutdown and hides its socket over TCP", { timeout: 30
   const response = await fetch(new URL(`/shutdown${new URL(url).search}`, url), { method: "POST", body: "{}" });
   assert.equal(response.status, 403);
   assert.match((await response.json()).error, /shutdown needs the command socket/);
+  assert.equal((await fetch(new URL(`/link${new URL(url).search}`, url), { method: "POST", body: "{}" })).status, 403);
   const tcp = await fetch(new URL("/api/info", url));
   assert.equal(tcp.status, 200, "the bridge still runs");
   assert.equal((await tcp.json()).socket, null, "TCP callers do not learn the socket");

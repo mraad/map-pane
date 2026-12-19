@@ -216,7 +216,12 @@ const ops = {
   },
 
   // index: "top", "bottom", or a position in map.layers (0 is drawn first, at the bottom).
-  async reorder_layer({ id, index }, { replay }) {
+  // order: the result when it first ran, which a replay rebuilds without the layers that are gone.
+  async reorder_layer({ id, index, order }, { replay }) {
+    if (replay && order) {
+      order.map(key => map.findLayerById(key)).filter(Boolean).forEach((layer, i) => map.reorder(layer, i))
+      return {}
+    }
     if (replay && !lookup(id)) return {}
     const layer = findLayer(id)
     if (!map.layers.includes(layer)) throw new Error(`"${id}" is inside a group layer; reorder the group`)

@@ -1,7 +1,7 @@
 // Platform differences in one place: who the user is, where Chrome lives, how to open a URL, and the
 // command channel (a Unix socket on macOS and Linux, a named pipe on Windows).
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 
@@ -77,6 +77,22 @@ export function openUrl(url, platform = process.platform) {
       done(true);
     });
   });
+}
+
+/**
+ * True when this user owns the client end of a 127.0.0.1 TCP connection (or, on Windows, always: not checked there).
+ * Linux lists the uid of each connection; on macOS lsof lists this user's own.
+ */
+export async function isOwnConnection(clientPort, serverPort, uid = process.getuid?.()) {
+  if (IS_WINDOWS) return true;
+  if (process.platform === "linux") {
+    const at = (port) => `:${port.toString(16).toUpperCase().padStart(4, "0")}`;
+    return readFileSync("/proc/net/tcp", "utf8").split("\n").map((line) => line.trim().split(/\s+/))
+      .some(([, local, remote, , , , , owner]) => local?.endsWith(at(clientPort)) && remote.endsWith(at(serverPort)) && Number(owner) === uid);
+  }
+  const args = ["-nP", "-a", "-u", String(uid), `-iTCP:${clientPort}`, "-Fn"];
+  const names = await new Promise((ok) => execFile("/usr/sbin/lsof", args, { timeout: 10_000 }, (_, stdout) => ok(stdout)));
+  return names.split("\n").includes(`n127.0.0.1:${clientPort}->127.0.0.1:${serverPort}`);
 }
 
 /**
