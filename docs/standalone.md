@@ -228,7 +228,8 @@ mappane/bin/map-command basemap arcgis/navigation
 - Only one `login` can wait at a time, because it listens on port 8766. Use `--redirect-uri` or `MAP_PANE_REDIRECT_URI` for another loopback port.
 - Pages that open later get the sign-in from the bridge. After a bridge restart, sign in again.
 - Login stays with the map selected at the start. Use the final portal URL. Requests that carry credentials refuse redirects.
-- A save runs on one page that confirmed the current login and keeps filters on local feature layers. If that page disconnects while saving, check the portal before retrying: the item may already exist.
+- A save runs on one page that confirmed the current login and applied every saved map change. If no page qualifies, wait for loading to finish or reload the map. The save keeps filters on local feature layers.
+- A save that expires in the queue never starts. If a save times out or disconnects after it starts, check the portal before retrying. The item may already exist.
 
 ### Use the arcctl sign-in
 
@@ -336,7 +337,7 @@ Each bridge can have many pages open (panes, browsers). All pages of one bridge 
 | `MAP_PANE_CENTER` | none | Start center, `latitude,longitude` |
 | `MAP_PANE_ZOOM` | `3` | Start zoom, 0 to 23. Needs `MAP_PANE_CENTER`. |
 | `MAP_PANE_EXTENT` | the world | Start extent, `xmin,ymin,xmax,ymax` in longitude and latitude. Overrides center and zoom. |
-| `MAP_PANE_SOCKET` | the newest bridge | The bridge that `map-command` uses |
+| `MAP_PANE_SOCKET` | the newest bridge | The bridge to use. If it is unreachable, unset the variable before launching a new map. |
 | `MAP_PANE_PORTAL_URL` | `https://www.arcgis.com` | Portal for `login` |
 | `MAP_PANE_CLIENT_ID` | none | OAuth client ID for `login` |
 | `MAP_PANE_REDIRECT_URI` | `http://127.0.0.1:8766/` | Loopback redirect for `login` |

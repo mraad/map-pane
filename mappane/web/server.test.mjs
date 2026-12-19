@@ -68,6 +68,10 @@ function page({ port = PORT, lastEventId, answer = () => ({ ok: true, result: {}
         const block = buffer.slice(0, end)
         buffer = buffer.slice(end + 2)
         const data = /^data: (.*)$/m.exec(block)
+        if (block.includes('\nevent: cursor\n')) {
+          ids.push(/^id: (.*)$/m.exec(block)[1])
+          continue
+        }
         if (block.startsWith('event: sync')) syncs.push(JSON.parse(data[1]))
         if (!data || /^event: /m.test(block)) continue // only unnamed events are commands, as in EventSource.onmessage
         const message = JSON.parse(data[1])
@@ -83,7 +87,11 @@ function page({ port = PORT, lastEventId, answer = () => ({ ok: true, result: {}
   req.on('error', () => {})
   req.end()
   const until = async check => {
-    for (let i = 0; i < 200 && !check(); i++) await sleep(10)
+    for (let i = 0; i < 200; i++) {
+      if (check()) return
+      await sleep(10)
+    }
+    assert.fail(`Timed out waiting for ${check}`)
   }
   return { messages, ids, syncs, ready, until, close: () => req.destroy() }
 }
@@ -212,8 +220,7 @@ test('a new page replays the map; a reconnecting page gets only what it missed; 
   first.close()
 
   const fresh = page()
-  await fresh.until(() => fresh.messages.some(m => m.op === 'add_graphic'))
-  await sleep(50)
+  await fresh.until(() => fresh.syncs.length)
   assert.equal(fresh.messages[0].op, 'reset')
   const replayed = fresh.messages.filter(m => m.replay && m.id != null)
   assert.ok(replayed.every(m => m.op === 'add_layer' || m.op === 'add_graphic'), replayed.map(m => m.op).join())
@@ -222,7 +229,7 @@ test('a new page replays the map; a reconnecting page gets only what it missed; 
 
   await cmd('add_graphic', { geometry: { type: 'Point', coordinates: [3, 4] } })
   const back = page({ lastEventId: lastId })
-  await sleep(150)
+  await back.until(() => back.syncs.length)
   assert.deepEqual(back.messages.map(m => m.op), ['add_graphic'], 'only the command sent after it left')
   fresh.close()
   back.close()
@@ -234,8 +241,7 @@ test('run_js is saved and replayed with a layer id, except when it is readOnly',
   assert.equal((await cmd('run_js', { code: 'map.add(x)' })).result.value, 'map.add(x)')
   await cmd('run_js', { code: 'return 1', readOnly: true })
   const fresh = page()
-  await fresh.until(() => fresh.messages.some(m => m.op === 'run_js'))
-  await sleep(50)
+  await fresh.until(() => fresh.syncs.length)
   const replayed = fresh.messages.filter(m => m.op === 'run_js')
   assert.deepEqual(replayed.map(m => [m.args.code, m.replay, m.layerId]), [['map.add(x)', true, `L${replayed[0].id}`]])
   first.close()
@@ -250,8 +256,7 @@ test('run_js code that froze its page is not saved: a later page does not run it
   assert.match(res.error, /blocks the page.*not saved/)
   frozen.close()
   const fresh = page()
-  await fresh.until(() => fresh.messages.length)
-  await sleep(50)
+  await fresh.until(() => fresh.syncs.length)
   assert.ok(!fresh.messages.some(m => m.args?.code === 'while (true) {}'), 'the frozen code is not replayed')
   fresh.close()
 })
@@ -264,8 +269,7 @@ test('a page that opens while run_js is pending does not run it; other pending c
   assert.ok(Number.isFinite(busy.messages.find(m => m.args?.code === 'slow()').expiresAt), 'a live command carries the bridge deadline')
   const fresh = page()
   try {
-    await fresh.until(() => fresh.messages.length)
-    await sleep(20)
+    await fresh.until(() => fresh.syncs.length)
     assert.ok(!fresh.messages.some(m => m.args?.code === 'slow()'), 'the pending run_js is not replayed')
     assert.equal((await running).status, 200)
   } finally {
@@ -322,6 +326,54 @@ test('save_webmap runs on one page and never fails over after an error or discon
   await second.until(() => second.messages.some(m => m.op === 'extent'))
   assert.ok(second.messages.some(m => m.op === 'extent'), 'the other page remains connected')
   assert.equal(second.messages.filter(m => m.op === 'save_webmap').length, 0)
+})
+
+test('save requires every retained change and leaves other pages free to pan', async t => {
+  const own = await startBridge()
+  t.after(() => stopBridge(own))
+  const { port } = own
+  const open = name => {
+    const tab = page({ port, answer: m => m.args?.fail === name || m.args?.fail === 'both'
+      ? { ok: false, error: 'load failed' }
+      : { ok: true, result: name, state: { layers: [], center: [0, 0] } } })
+    t.after(() => tab.close())
+    return tab
+  }
+  const first = open('first')
+  await first.ready
+  const second = open('second')
+  await second.ready
+  await cmd('login', {}, port)
+  await cmd('add_layer', { fail: 'first' }, port)
+  const save = () => cmd('save_webmap', {}, port)
+  assert.equal((await save()).result, 'second')
+  const stateId = first.messages.find(m => m.op === 'add_layer').id
+  await call('POST', '/state', { port, body: { stateId, state: { layers: [], center: [1, 2] } } })
+  assert.deepEqual(JSON.parse((await call('GET', '/state', { port })).text).center, [1, 2])
+  await cmd('add_layer', { fail: 'second' }, port)
+  assert.match((await save()).error, /applied all map changes/)
+  await call('POST', '/clear', { port })
+  assert.equal((await cmd('add_layer', { fail: 'both' }, port)).status, 422)
+  assert.equal((await save()).status, 200)
+})
+
+test('a failed live login does not advance the reconnect cursor', async t => {
+  const own = await startBridge()
+  t.after(() => stopBridge(own))
+  const { port } = own
+  const failing = page({ port, answer: () => ({ ok: false, error: 'offline' }) })
+  const good = page({ port })
+  t.after(() => { failing.close(); good.close() })
+  await Promise.all([failing.ready, good.ready])
+  assert.equal((await cmd('login', { token: 'current' }, port)).status, 200)
+  await failing.until(() => failing.messages.some(m => m.op === 'login'))
+  const cursor = failing.ids.at(-1)
+  assert.equal(cursor.split(':')[2], '0')
+  failing.close()
+  const back = page({ port, lastEventId: cursor })
+  t.after(() => back.close())
+  await back.until(() => back.syncs.length)
+  assert.equal(back.messages.find(m => m.op === 'login').args.token, 'current')
 })
 
 test('a slow GeoPackage and a quick command get increasing delivery ids and reconnect without duplicates', async t => {
@@ -507,7 +559,7 @@ test('a page that opens after a login gets the login first, then the log', async
   assert.match((await cmd('save_webmap', {}, own.port)).error, /confirmed/)
   const { tab } = mid.syncs.at(-1)
   const { loginId } = mid.messages.find(m => m.args?.token === 'T3')
-  await call('POST', '/ack', { port: own.port, body: { tab, loginId, ok: true } })
+  await call('POST', '/ack', { port: own.port, body: { tab, loginId, applied: mid.messages.filter(m => m.replay && m.id).map(m => m.id), ok: true } })
   assert.equal((await cmd('save_webmap', {}, own.port)).status, 200)
   mid.close()
   const again = page({ port: own.port, lastEventId: mid.ids.at(-1) })
@@ -543,7 +595,9 @@ test('a failed login replay retries on reconnect without repeating the layers', 
   await back.until(() => back.syncs.length)
   assert.deepEqual(back.messages.map(m => m.op), ['login'])
   assert.equal(back.messages[0].loginId, loginId)
-  await call('POST', '/ack', { port, body: { tab: back.syncs[0].tab, loginId, ok: true } })
+  await call('POST', '/ack', { port, body: { tab: back.syncs[0].tab, loginId, applied: [], ok: true } })
+  assert.match((await cmd('save_webmap', {}, port)).error, /applied all map changes/)
+  await call('POST', '/ack', { port, body: { tab: back.syncs[0].tab, loginId, applied: failed.messages.filter(m => m.id).map(m => m.id), ok: true } })
   assert.equal((await cmd('save_webmap', {}, port)).status, 200)
 })
 
@@ -556,6 +610,7 @@ test('two reconnects retain the login cursor without replaying the same login', 
     t.after(() => tab.close())
     await tab.ready
     await cmd(op, {}, own.port)
+    if (op === 'login') await tab.until(() => tab.ids.at(-1)?.endsWith(':1'))
     await tab.until(() => tab.messages.some(m => m.op === op))
     if (cursor) assert.deepEqual(tab.messages.map(m => m.op), ['extent'])
     cursor = tab.ids.at(-1)
@@ -633,8 +688,7 @@ test('/clear empties the map: open pages reset, and a page that reconnects with 
   assert.equal((await call('GET', inline)).status, 404, 'the inline GeoJSON file of a cleared layer is gone')
 
   const back = page({ lastEventId: lastId })
-  await back.until(() => back.messages.length)
-  await sleep(100)
+  await back.until(() => back.syncs.length)
   assert.deepEqual(back.messages.filter(m => m.op !== 'go_to').map(m => m.op), ['reset'], 'nothing from before the clear')
   watching.close()
   back.close()

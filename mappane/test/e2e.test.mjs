@@ -319,6 +319,13 @@ test("saving a web map refuses a bridge-served layer before contacting the porta
     type: "geojson", path: join(ROOT, "../examples/cities.geojson"), title: "Local cities", zoomTo: false,
   } });
   await assert.rejects(command({ command: "save-webmap", title: "Local map" }), /local bridge: Local cities/);
+  // Simulate the page reaching the head of the queue after the bridge deadline.
+  await evaluate("window.realNow = Date.now; Date.now = () => realNow() + 61000; true");
+  try {
+    await assert.rejects(command({ command: "save-webmap", title: "Expired" }), /expired in the queue/);
+  } finally {
+    await evaluate("Date.now = realNow; delete window.realNow");
+  }
   // A Parquet layer has no layer.url: the check reads its data.urls before saving.
   await bridge().clear();
   await bridge().command({ op: "add_layer", args: {

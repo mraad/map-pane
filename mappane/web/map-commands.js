@@ -58,7 +58,7 @@ export async function login(IdentityManager, { portalUrl, clientId, token, expir
 // Client-side FeatureLayer: listed in the legend, with popups. Field names are made SDK-safe; aliases keep the originals.
 function featureLayer(FeatureLayer, { title, renderer, labels }, graphics) {
   const fields = new Map();
-  const used = new Set(["__oid"]);
+  const used = new Set(["__oid", "__proto__"]);
   for (const { attributes } of graphics) {
     for (const [key, value] of Object.entries(attributes)) {
       if (value === null || value === undefined) continue;
