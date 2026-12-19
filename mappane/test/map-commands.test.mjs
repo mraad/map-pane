@@ -50,14 +50,14 @@ test("graphics preserve properties while assigning unique safe field names", asy
   }
   globalThis.$arcgis = { import: async () => FeatureLayer };
   let layers;
-  const properties = { "a-b": 1, "a b": 2, __oid: 3, "1st": 4, "": 5, ["__proto__"]: "kept", absent: null };
+  const properties = { "a-b": 1, "a b": 2, __oid: 3, "1st": 4, "": 5, ["__proto__"]: "kept", absent: null, id: 6, ID: "six", __OID: 8 };
   const original = structuredClone(properties);
   await addGraphics({ map: { addMany: (value) => { layers = value; } } }, {
     data: { type: "FeatureCollection", features: [properties, { "a-b": 7 }].map((properties) =>
       ({ type: "Feature", properties, geometry: { type: "Point", coordinates: [1, 2] } })) },
   });
-  assert.deepEqual(layers[0].fields.map(({ name }) => name), ["__oid", "a_b", "a_b_", "__oid_", "_1st", "field", "__proto___"]);
-  assert.deepEqual(layers[0].source[0].attributes, { __oid: 1, a_b: 1, a_b_: 2, __oid_: 3, _1st: 4, field: 5, __proto___: "kept" });
+  assert.deepEqual(layers[0].fields.map(({ name }) => name), ["__oid", "a_b", "a_b_", "__oid_", "_1st", "field", "__proto___", "id", "ID_", "__OID__"]);
+  assert.deepEqual(layers[0].source[0].attributes, { __oid: 1, a_b: 1, a_b_: 2, __oid_: 3, _1st: 4, field: 5, __proto___: "kept", id: 6, ID_: "six", __OID__: 8 });
   assert.deepEqual(layers[0].source[1].attributes, { __oid: 2, a_b: 7 });
   assert.deepEqual(properties, original);
 });

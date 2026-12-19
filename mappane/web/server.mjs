@@ -67,6 +67,45 @@ const pending = new Map()
 // Ids of pending commands a page already got in its replay: that page may show them, even after it disconnects.
 const replayed = new Set()
 let state = { layers: [] }
+// Logged commands that no page has confirmed yet. One that timed out stays in the log until every open page failed it.
+const unconfirmed = new Set()
+// add_layer commands whose layer was removed later: a page needs no confirmation of them (their file or URL may be gone).
+const removedAdds = new Set()
+
+function dropFromLog(entry) {
+  log = log.filter(e => e !== entry)
+  unconfirmed.delete(entry.id)
+  for (const tab of tabs.values()) {
+    tab.missing.delete(entry.id)
+    tab.failed.delete(entry.id)
+  }
+  forget(entry.args.path)
+}
+
+// A command can fail after its timeout. Once every open page failed it and none ever applied it, it is not on the map.
+// Called with the ids a page just failed, never when a page closes: that page may have applied it and come back.
+function dropFailed(ids) {
+  for (const id of ids) {
+    if (!unconfirmed.has(id) || pending.has(id) || ![...tabs.values()].every(tab => tab.failed.has(id))) continue
+    dropFromLog(log.find(entry => entry.id === id))
+  }
+}
+
+// Replay by the layer's real id: a title can name another layer once this one is gone.
+function recordLayer(entry, result) {
+  if (!['remove_layer', 'update_layer', 'reorder_layer'].includes(entry?.op)) return
+  const layerId = result?.removed ?? result?.layerId
+  if (!/^L\d+(-\d+)?$/.test(layerId)) return
+  entry.args.id = layerId
+  if (entry.op !== 'remove_layer') return
+  const addId = Number(layerId.slice(1))
+  if (log.find(e => e.id === addId)?.op !== 'add_layer') return
+  // shortcut: a reorder to a number while the layer was there can replay differently without it, so its add still
+  // needs confirmation; log the resulting layer order if that blocks saves.
+  if (log.some(e => e.op === 'reorder_layer' && Number.isInteger(e.args.index) && e.id > addId && e.id < entry.id)) return
+  removedAdds.add(addId)
+  for (const tab of tabs.values()) tab.missing.delete(addId)
+}
 // Local files a command asked to show, by key and by path.
 const files = new Map()
 const fileKeys = new Map()
@@ -119,7 +158,7 @@ function replayLogin(tab) {
 
 // After the queue drains, a reconnecting page confirms the login it actually applied.
 function syncPage(tab) {
-  tab.res.write(`event: sync\ndata: ${JSON.stringify({ tab: tab.id, stateId })}\n\n`)
+  tab.res.write(`event: sync\ndata: ${JSON.stringify({ tab: tab.id, stateId, upTo: tab.cursor })}\n\n`)
 }
 
 const body = async req => {
@@ -222,7 +261,7 @@ const handler = async (req, res) => {
       const [lastEpoch, cursor, lastLoginId] = String(req.headers['last-event-id'] ?? '').split(':')
       const lastN = Number(cursor)
       const isKnown = lastEpoch === epoch && Number.isSafeInteger(lastN) && lastN >= 0 && lastN < nextId
-      const tab = { id: nextTab++, res, cursor: isKnown ? lastN : 0, loginId: 0, missing: new Set(log.map(entry => entry.id)) }
+      const tab = { id: nextTab++, res, cursor: isKnown ? lastN : 0, loginId: 0, missing: new Set(log.map(entry => entry.id).filter(id => !removedAdds.has(id))), failed: new Set() }
       if (!isKnown) sse(tab, { op: 'reset' })
       // Before the log: a logged basemap style or portal layer needs the token to replay.
       const loginId = Number(lastLoginId)
@@ -286,9 +325,19 @@ const handler = async (req, res) => {
     if (req.method === 'POST' && route === '/ack') {
       const ack = await body(req)
       const tab = tabs.get(ack.tab)
-      if (tab && ack.ok) {
-        if (ack.id != null) tab.missing.delete(ack.id)
-        else if (Array.isArray(ack.applied)) for (const id of ack.applied) tab.missing.delete(id)
+      const failed = []
+      if (tab) {
+        const isSync = ack.id == null && ack.ok && Array.isArray(ack.applied)
+        for (const id of isSync ? ack.applied : ack.ok && ack.id != null ? [ack.id] : []) {
+          tab.missing.delete(id)
+          tab.failed.delete(id)
+          unconfirmed.delete(id)
+        }
+        // A sync answers for everything sent before it: what the page did not apply, it failed.
+        if (isSync) failed.push(...[...tab.missing].filter(id => id <= ack.upTo))
+        if (!ack.ok && tab.missing.has(ack.id)) failed.push(ack.id)
+        for (const id of failed) tab.failed.add(id)
+        if (ack.ok && ack.id != null) recordLayer(log.find(entry => entry.id === ack.id), ack.result)
       }
       if (ack.ok && ack.state && pending.get(ack.id)?.op !== 'save_webmap' && Number.isSafeInteger(ack.id) && ack.id > stateId && ack.id < nextId) {
         stateId = ack.id
@@ -308,6 +357,7 @@ const handler = async (req, res) => {
         }
       }
       pending.get(ack.id)?.recheck(ack)
+      dropFailed(failed)
       return json(res, 200, { ok: true })
     }
     // Stops the bridge: Windows has no SIGTERM to send, and a pid kill would skip the cleanup. Socket or pipe only.
@@ -322,6 +372,8 @@ const handler = async (req, res) => {
       // Inline GeoJSON files belong to the cleared layers; screenshots in the same folder stay.
       for (const entry of log) forget(entry.args.path)
       log = []
+      unconfirmed.clear()
+      removedAdds.clear()
       files.clear()
       fileKeys.clear()
       stateId = nextId++
@@ -330,6 +382,7 @@ const handler = async (req, res) => {
       // Sent as a replay: the page posts its state once the reset has run.
       for (const tab of tabs.values()) {
         tab.missing.clear()
+        tab.failed.clear()
         tab.cursor = stateId
         sse(tab, { op: 'reset', replay: true, stateId })
       }
@@ -361,6 +414,7 @@ const handler = async (req, res) => {
       // Logged before it is sent, so a page that connects meanwhile gets it in its replay.
       if (isLogged) {
         log.push(entry)
+        unconfirmed.add(entry.id)
         for (const tab of tabs.values()) tab.missing.add(entry.id)
       }
       // Saving writes to the portal: never run it on a second page, even if the first fails.
@@ -370,7 +424,7 @@ const handler = async (req, res) => {
         const signedIn = targets.filter(tab => tab.confirmedLogin === lastLogin.id && !tab.pendingLogin)
         if (!signedIn.length) return json(res, 422, { ok: false, error: 'No page has confirmed the current sign-in. Wait for login or sign in again.' })
         const target = signedIn.find(tab => tab.missing.size === 0)
-        if (!target) return json(res, 422, { ok: false, error: 'No signed-in page has applied all map changes. Wait for loading to finish or reload the map.' })
+        if (!target) return json(res, 422, { ok: false, error: 'No signed-in page has applied all map changes. Wait for loading to finish or reload the map. If the file or URL of a layer is gone, only clear recovers.' })
         targets = [target]
       }
       const timeout = TIMEOUT_MS[entry.op] ?? DEFAULT_TIMEOUT_MS
@@ -407,7 +461,7 @@ const handler = async (req, res) => {
               ? `${firstError.error}; another map page did not answer in ${timeout} ms and may still finish it, so read the map (extent) before retrying`
               : entry.op === 'run_js'
                 ? `the map page did not answer in ${timeout} ms: the code blocks the page (a loop that never ends?). It is not saved; reload the map page`
-                : `the map did not answer in ${timeout} ms; it may still finish, so read the map (extent) before retrying`,
+                : `the map did not answer in ${timeout} ms; it may still finish, so read the map (extent) before retrying${tabs.size < 6 ? '' : `. ${tabs.size} map pages are open, and a browser allows 6 connections to the map: close some map tabs`}`,
           }),
           timeout,
         )
@@ -423,11 +477,7 @@ const handler = async (req, res) => {
       // never ends). Kept, it would freeze every page that opens later.
       const wasReplayed = replayed.delete(entry.id)
       const keep = ack.ok || (ack.timedOut ? entry.op !== 'run_js' : wasReplayed)
-      if (isLogged && !keep) {
-        log = log.filter(e => e !== entry)
-        for (const tab of tabs.values()) tab.missing.delete(entry.id)
-        forget(entry.args.path)
-      }
+      if (isLogged && !keep) dropFromLog(entry)
       // Kept in memory only (never in the log or on disk), so a page that opens later is signed in too.
       if (ack.ok && entry.op === 'login' && (!lastLogin || entry.id > lastLogin.id)) {
         lastLogin = entry

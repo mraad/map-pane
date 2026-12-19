@@ -357,6 +357,103 @@ test('save requires every retained change and leaves other pages free to pan', a
   assert.equal((await save()).status, 200)
 })
 
+// A page's confirmation after its queue drained: the ids it applied, for everything sent up to the sync.
+const confirm = (tab, applied, port) => {
+  const { tab: id, upTo } = tab.syncs.at(-1)
+  return call('POST', '/ack', { port, body: { tab: id, ok: true, applied, upTo } })
+}
+
+test('a command that fails on every page after its timeout leaves the log and frees the save', async t => {
+  const own = await startBridge(0, { MAP_PANE_TIMEOUT_MS: '200' })
+  t.after(() => stopBridge(own))
+  const { port } = own
+  const open = () => {
+    const tab = page({ port, answer: m => (m.op === 'set_basemap' ? undefined : { ok: true, result: {} }) })
+    t.after(() => tab.close())
+    return tab
+  }
+  const tabs = [open(), open()]
+  await Promise.all(tabs.map(tab => tab.ready))
+  await cmd('login', {}, port)
+  assert.equal((await cmd('set_basemap', { basemap: 'slow' }, port)).timedOut, true)
+  const save = () => cmd('save_webmap', {}, port)
+  const late = (tab, ok) => {
+    const { id, tab: tabId } = tab.messages.findLast(m => m.op === 'set_basemap')
+    return call('POST', '/ack', { port, body: { id, tab: tabId, ok, error: 'did not load' } })
+  }
+  await late(tabs[0], false)
+  assert.match((await save()).error, /applied all map changes/, 'the other page may still finish it')
+  // A page that opens now and cannot replay it must not decide alone, but must not hold it either.
+  const joined = open()
+  await joined.until(() => joined.syncs.length)
+  await late(tabs[1], false)
+  assert.match((await save()).error, /applied all map changes/, 'the new page has not answered')
+  await confirm(joined, [], port)
+  assert.equal((await save()).status, 200)
+  const later = open()
+  await later.until(() => later.syncs.length)
+  assert.ok(!later.messages.some(m => m.op === 'set_basemap'), 'not replayed')
+
+  // Applied once, even late: a page that cannot replay it never removes it.
+  assert.equal((await cmd('set_basemap', { basemap: 'kept' }, port)).timedOut, true)
+  await late(tabs[0], true)
+  for (const tab of [tabs[1], joined, later]) await late(tab, false)
+  tabs[0].close()
+  await sleep(50)
+  const last = open()
+  await last.until(() => last.syncs.length)
+  assert.ok(last.messages.some(m => m.args?.basemap === 'kept'))
+})
+
+test('a removed layer whose source is gone does not block the save on a new page', async t => {
+  const own = await startBridge()
+  t.after(() => stopBridge(own))
+  const { port } = own
+  const answer = m => ({ ok: true, result: m.op === 'remove_layer' ? { removed: `L${m.args.real}` } : {} })
+  const old = page({ port, answer })
+  t.after(() => old.close())
+  await old.ready
+  await cmd('login', {}, port)
+  const add = async () => {
+    await cmd('add_layer', { type: 'geojson', url: 'https://example.com/x.json' }, port)
+    return old.messages.findLast(m => m.op === 'add_layer').id
+  }
+  const first = await add()
+  await cmd('remove_layer', { id: 'Cities', real: first }, port)
+  // A numeric reorder while the layer was there can replay differently without it: its add stays required.
+  const second = await add()
+  await cmd('reorder_layer', { id: 'L9', index: 1 }, port)
+  const unordered = old.messages.findLast(m => m.op === 'reorder_layer').id
+  await cmd('remove_layer', { id: 'Cities', real: second }, port)
+  const fresh = page({ port, answer })
+  t.after(() => fresh.close())
+  await fresh.until(() => fresh.syncs.length)
+  const removes = fresh.messages.filter(m => m.op === 'remove_layer')
+  assert.deepEqual(removes.map(m => m.args.id), [`L${first}`, `L${second}`], 'replayed by id, not by title')
+  old.close()
+  await sleep(50)
+  await call('POST', '/ack', { port, body: { tab: fresh.syncs[0].tab, ok: true, loginId: fresh.messages.find(m => m.op === 'login').loginId } })
+  const save = () => cmd('save_webmap', {}, port)
+  await confirm(fresh, [unordered, ...removes.map(m => m.id)], port)
+  assert.match((await save()).error, /applied all map changes/)
+  await confirm(fresh, [second], port)
+  assert.equal((await save()).status, 200, 'the first add was never confirmed, and need not be')
+})
+
+test('the timeout error names the browser connection limit when six pages are open', async t => {
+  const own = await startBridge(0, { MAP_PANE_TIMEOUT_MS: '100' })
+  t.after(() => stopBridge(own))
+  const open = async () => {
+    const tab = page({ port: own.port, answer: () => undefined })
+    t.after(() => tab.close())
+    await tab.ready
+  }
+  for (let i = 0; i < 5; i++) await open()
+  assert.doesNotMatch((await cmd('extent', {}, own.port)).error, /close some map tabs/)
+  await open()
+  assert.match((await cmd('extent', {}, own.port)).error, /6 map pages are open.*close some map tabs/)
+})
+
 test('a failed live login does not advance the reconnect cursor', async t => {
   const own = await startBridge()
   t.after(() => stopBridge(own))

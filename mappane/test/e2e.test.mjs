@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { serverReady } from "./helpers/server-url.mjs";
 import http from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import { join } from "node:path";
@@ -351,6 +351,25 @@ test("saving a web map copies layers that have no clone() in SDK 6.0 and gets as
   assert.ok(error, "the made-up portal cannot save");
   assert.doesNotMatch(error.message, /clone|local bridge/);
   assert.equal(await evaluate("view.map.layers.length"), 3, "the layers stay on the map");
+});
+
+test("a removed layer whose file is gone does not block saving after a reload", { timeout: 60_000 }, async (t) => {
+  await bridge().clear();
+  const dir = mkdtempSync(join(tmpdir(), "map-gone-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "gone.geojson");
+  copyFileSync(join(ROOT, "../examples/cities.geojson"), file);
+  const { layerId } = await bridge().command({ op: "add_layer", args: { type: "geojson", path: file, title: "Gone", zoomTo: false } });
+  await command({ command: "graphics", title: "Gone", data: { type: "Point", coordinates: [1, 2] } }); // same title: must survive
+  await command({ command: "update-layer", layer: "Gone", opacity: "0.5" });
+  await command({ command: "remove", layer: layerId });
+  rmSync(file);
+  await evaluate("window.old = true");
+  await page.send("Page.reload");
+  await until(t, "!window.old && window.view?.ready && view.map.layers.length === 1", "the map is replayed");
+  await t.waitFor(() => assert.rejects(command({ command: "save-webmap", title: "After reload" }),
+    (err) => !/applied all map changes|confirmed the current sign-in|No map page/.test(err.message)), { interval: 500, timeout: 20_000 });
+  assert.deepEqual(await evaluate("view.map.layers.toArray().map((l) => [l.title, l.opacity])"), [["Gone", 1]]);
 });
 
 test("zoom with no layer honours filters; add_graphic polygons get ArcGIS ring order", async () => {

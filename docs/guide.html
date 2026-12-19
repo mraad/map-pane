@@ -308,7 +308,7 @@ mappane/bin/map-pane           # run in the current terminal</code></pre>
     <tr><td class="wrap"><code>graphics &lt;file | - | JSON&gt; [--title &lt;name&gt;] [--renderer &lt;JSON&gt;] [--labels &lt;JSON&gt;]</code></td><td>Adds GeoJSON from a file, standard input or inline JSON.</td></tr>
     <tr><td><code>remove &lt;layer-id | title&gt;</code></td><td>Removes one layer. The other layers and the basemap stay.</td></tr>
     <tr><td><code>reorder &lt;layer-id | title&gt; &lt;top | bottom | index&gt;</code></td><td>Moves one layer in the drawing order. Index 0 is the bottom layer. The answer lists the layer ids from bottom to top.</td></tr>
-    <tr><td class="wrap"><code>update-layer &lt;layer-id | title&gt; [--title] [--renderer] [--labels] [--filter &lt;SQL&gt;] [--opacity &lt;0-1&gt;] [--visible true|false]</code></td><td>Changes one layer. The data does not load again. Give one option or more. <code>--labels</code> turns labels on. <code>--filter</code> sets the SQL where clause.</td></tr>
+    <tr><td class="wrap"><code>update-layer &lt;layer-id | title&gt; [--title] [--renderer] [--labels] [--filter &lt;SQL&gt;] [--opacity &lt;0-1&gt;] [--visible true|false]</code></td><td>Changes one layer. The data does not load again. Give one option or more. <code>--labels</code> turns labels on. <code>--filter</code> sets the SQL where clause. <code>--filter ''</code> clears it.</td></tr>
     <tr><td><code>screenshot &lt;file.png&gt;</code></td><td>Writes a PNG of the map. The PNG has no legend.</td></tr>
     <tr><td><code>clear</code></td><td>Removes all layers. The basemap goes back to the start basemap. The legend hides.</td></tr>
     <tr><td><code>login [--portal-url] [--client-id] [--redirect-uri]</code></td><td>Signs in to a portal. See <a href="#login">Sign in</a>.</td></tr>
@@ -504,7 +504,7 @@ mappane/bin/map-command save-webmap "Austin sites"</code></pre>
   <li><code>login</code> prints the sign-in URL on standard error. Open the URL yourself if no browser opens.</li>
   <li>Only one <code>login</code> can wait at a time, because it listens on port 8766. Use <code>--redirect-uri</code> or <code>MAP_PANE_REDIRECT_URI</code> for a different loopback port.</li>
   <li>Use the final portal URL. Requests that contain credentials do not follow redirects.</li>
-  <li>The sign-in stays with the map you selected at the start. Only a page that confirmed the current sign-in and applied all saved changes can save the map. If no page qualifies, wait for the layers to load or reload the map.</li>
+  <li>The sign-in stays with the map you selected at the start. Only a page that confirmed the current sign-in and applied all saved changes can save the map. If no page qualifies, wait for the layers to load or reload the map. If the file or URL of a layer on the map is gone, use <code>clear</code> and add the data again.</li>
   <li>Pages that open later get the sign-in from the bridge. After a bridge restart, sign in again.</li>
   <li>A save runs on one page only. A save that expires in the queue does not start. If the page disconnects or the save times out, examine the portal before you try again. The item can exist already.</li>
 </ul>
@@ -711,7 +711,7 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
     <tr><td><code>MAP_PANE_TOKEN</code></td><td>random</td><td>bridge</td><td>The bridge key. TCP callers send it as <code>?k=</code> or in <code>x-map-pane-token</code>.</td></tr>
   </tbody>
 </table></div>
-<p><code>--split</code> sends <code>CHROME</code>, <code>MAP_PANE_DPR</code> and the four start-view variables to the new split.</p>
+<p><code>--split</code> and <code>--tab</code> send <code>CHROME</code>, <code>PORT</code>, <code>MAP_PANE_SOCKET</code>, <code>MAP_PANE_DPR</code>, <code>MAP_PANE_TOKEN</code>, <code>MAP_PANE_TIMEOUT_MS</code> and the four start-view variables to the new terminal.</p>
 
 <!-- 18 -->
 <h2 id="limits"><span class="n">18</span>Data rules and limits</h2>
@@ -747,6 +747,7 @@ pts   // { id: "L3", title: "Cities", type: "feature", graphics: 4 }</code></pre
     <tr><td><code>--split</code> does nothing.</td><td>macOS refused the automation permission.</td><td>In System Settings, open Privacy &amp; Security, then Automation. Let your terminal control Ghostty.</td></tr>
     <tr><td class="wrap"><code>No running map found</code></td><td>No bridge runs, or <code>TMPDIR</code> is different.</td><td>Type <code>mappane/bin/map-pane --split</code>, or set <code>MAP_PANE_SOCKET</code>.</td></tr>
     <tr><td class="wrap"><code>No map page is open</code></td><td>The bridge runs, but no page shows the map.</td><td>Type <code>mappane/bin/map-pane --split</code> or <code>--browser</code>.</td></tr>
+    <tr><td class="wrap"><code>the map did not answer</code>, with six or more map tabs open</td><td>A browser allows six connections to the map. Each tab uses one.</td><td>Close some map tabs. <code>--browser</code> opens a new tab each time.</td></tr>
     <tr><td class="wrap"><code>needs a sign-in</code></td><td>A basemap style or <code>save-webmap</code> with no token.</td><td>Type <code>mappane/bin/map-command login</code>.</td></tr>
     <tr><td class="wrap"><code>Port 8766 is busy</code></td><td>A different <code>login</code> waits.</td><td>Complete it, or use <code>--redirect-uri</code>.</td></tr>
     <tr><td class="wrap"><code>connect EPERM</code> in Codex</td><td>The sandbox blocks the socket.</td><td>Add <code>-c sandbox_workspace_write.network_access=true</code>.</td></tr>

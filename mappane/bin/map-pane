@@ -29,7 +29,7 @@ fi
 if [[ "${1:-}" = --tab || "${1:-}" = --split ]]; then
   # The running Ghostty instance can have a different environment from this shell.
   ARGS=("PATH=$PATH")
-  for VAR in CHROME MAP_PANE_SOCKET MAP_PANE_DPR MAP_PANE_BASEMAP MAP_PANE_CENTER MAP_PANE_ZOOM MAP_PANE_EXTENT TMPDIR; do
+  for VAR in CHROME MAP_PANE_SOCKET MAP_PANE_DPR MAP_PANE_BASEMAP MAP_PANE_CENTER MAP_PANE_ZOOM MAP_PANE_EXTENT PORT MAP_PANE_TOKEN MAP_PANE_TIMEOUT_MS TMPDIR; do
     if [ -n "${!VAR:-}" ]; then ARGS+=("$VAR=${!VAR}"); fi
   done
 fi

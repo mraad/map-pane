@@ -69,8 +69,8 @@ function featureLayer(FeatureLayer, { title, renderer, labels }, graphics) {
         continue;
       }
       let name = key.replace(/[^A-Za-z0-9_]/g, "_").replace(/^(?=\d)/, "_") || "field";
-      while (used.has(name)) name += "_";
-      used.add(name);
+      while (used.has(name.toLowerCase())) name += "_"; // the SDK ignores case in field names
+      used.add(name.toLowerCase());
       fields.set(key, { name, alias: key, type });
     }
   }

@@ -22,10 +22,11 @@ const KEYS = {
 
 // shortcut: a sequence split across two stdin chunks is read as plain keys,
 // add a carry-over buffer if input runs over a slow link (ssh).
-const INPUT = /\x1b\[<(\d+);(\d+);(\d+)([Mm])|\x1b\[4;(\d+);(\d+)t|\x1b\[[\d;?]*[ -\/]*[@-~]|\x1bO[ -~]|[\s\S]/gu;
+const INPUT = /\x1b\[<(\d+);(-?\d+);(-?\d+)([Mm])|\x1b\[4;(\d+);(\d+)t|\x1b\[[\d;?]*[ -\/]*[@-~]|\x1bO[ -~]|[\s\S]/gu;
 
 // The two alternatives before the last one match other CSI sequences and
 // SS3 keys (F1 is ESC O P); parseInput ignores them.
+// Mouse positions are negative when a drag leaves the pane at the left or top.
 // Raw terminal input -> events: mouse (SGR), size (reply to CSI 14 t), key, text, quit.
 export function parseInput(data) {
   const events = [];
@@ -55,6 +56,7 @@ const WHEEL = 120; // CSS pixels for one wheel step
 // pixels (SGR-pixel mode 1016); dpr converts them to CSS pixels.
 export function toCdp(ev, dpr = 1) {
   if (ev.type === "mouse") {
+    if (ev.b & 128) return []; // side buttons (back, forward)
     const btn = ev.b & 3;
     const base = {
       x: ev.x / dpr,

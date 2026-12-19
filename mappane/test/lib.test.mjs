@@ -32,6 +32,13 @@ test("parseInput keeps capital letters as text, not arrow keys", () => {
   assert.deepEqual(parseInput("A\x1b[D"), [{ type: "text", text: "A" }, { type: "key", key: "ArrowLeft" }]);
 });
 
+test("parseInput reads a drag that leaves the pane at the left or top", () => {
+  assert.deepEqual(parseInput("\x1b[<32;-5;10M\x1b[<0;7;-12m"), [
+    { type: "mouse", b: 32, x: -5, y: 10, release: false },
+    { type: "mouse", b: 0, x: 7, y: -12, release: true },
+  ]);
+});
+
 test("parseInput ignores function keys", () => {
   assert.deepEqual(parseInput("\x1bOP\x1b[15~"), []); // F1, F5
 });
@@ -48,6 +55,10 @@ test("toCdp maps release, drag, hover and modifiers", () => {
   assert.deepEqual([mouse(32).type, mouse(32).buttons], ["mouseMoved", 1]);
   assert.deepEqual([mouse(35).button, mouse(35).buttons], ["none", 0]);
   assert.equal(mouse(4 | 16).modifiers, 8 | 2); // shift + ctrl
+});
+
+test("toCdp ignores the side buttons", () => {
+  for (const release of [false, true]) assert.deepEqual(toCdp({ type: "mouse", b: 128, x: 5, y: 5, release }), []);
 });
 
 test("toCdp maps the wheel: up is negative deltaY", () => {

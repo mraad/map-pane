@@ -131,8 +131,9 @@ async function extentOf(layer) {
 // A style basemap keeps its id in style, a portal basemap in its item; a legacy or keyless one in id.
 const currentBasemap = () => ({ id: map.basemap?.style?.id ?? map.basemap?.portalItem?.id ?? map.basemap?.id, title: map.basemap?.title })
 
+const lookup = key => map.findLayerById(key) ?? map.layers.find(l => l.title === key)
 function findLayer(key) {
-  const layer = map.findLayerById(key) ?? map.layers.find(l => l.title === key)
+  const layer = lookup(key)
   if (!layer) throw new Error(`no layer with id or title "${key}"`)
   return layer
 }
@@ -199,20 +200,24 @@ const ops = {
     return { layerId: layer.id, title: layer.title, type: layer.type }
   },
 
-  async update_layer({ id, ...args }) {
+  // In a replay, a change to a layer that is not there has nothing to do: the failed add is what counts as missing.
+  async update_layer({ id, ...args }, { replay }) {
+    if (replay && !lookup(id)) return {}
     const layer = findLayer(id)
     setProperties(layer, args)
     return { layerId: layer.id }
   },
 
-  async remove_layer({ id }) {
+  async remove_layer({ id }, { replay }) {
+    if (replay && !lookup(id)) return {}
     const layer = findLayer(id)
     map.remove(layer)
     return { removed: layer.id }
   },
 
   // index: "top", "bottom", or a position in map.layers (0 is drawn first, at the bottom).
-  async reorder_layer({ id, index }) {
+  async reorder_layer({ id, index }, { replay }) {
+    if (replay && !lookup(id)) return {}
     const layer = findLayer(id)
     if (!map.layers.includes(layer)) throw new Error(`"${id}" is inside a group layer; reorder the group`)
     const top = map.layers.length - 1
@@ -413,7 +418,7 @@ events.addEventListener('sync', msg => {
   const sync = JSON.parse(msg.data)
   queue = queue.then(async () => {
     stateId = Math.max(stateId, sync.stateId)
-    if (activeLoginId || applied.size) await post('/ack', { tab: sync.tab, loginId: activeLoginId, applied: [...applied], ok: true })
+    await post('/ack', { tab: sync.tab, loginId: activeLoginId, applied: [...applied], upTo: sync.upTo, ok: true })
   }).catch(err => console.warn('map confirmation failed:', err))
 })
 events.onmessage = msg => {

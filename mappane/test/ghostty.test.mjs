@@ -13,9 +13,9 @@ test("Linux tab launches the pane with intact environment arguments", { skip: pr
   writeFileSync(join(bin, "uname"), "#!/bin/sh\necho Linux\n", { mode: 0o755 });
   writeFileSync(join(bin, "ghostty"), '#!/bin/sh\nprintf "%s\\0" "$@"\n', { mode: 0o755 });
   const launcher = fileURLToPath(new URL("../bin/map-pane", import.meta.url));
-  const env = { PATH: bin + ":" + process.env.PATH, CHROME: "/a path/chrome" };
+  const env = { PATH: bin + ":" + process.env.PATH, CHROME: "/a path/chrome", PORT: "8123", MAP_PANE_TOKEN: "key", MAP_PANE_TIMEOUT_MS: "20000" };
   const args = execFileSync(launcher, ["--tab"], { env, encoding: "utf8" }).split("\0");
-  assert.deepEqual(args, ["+new-tab", "-e", "env", "PATH=" + env.PATH, "CHROME=" + env.CHROME, launcher, ""]);
+  assert.deepEqual(args, ["+new-tab", "-e", "env", "PATH=" + env.PATH, "CHROME=" + env.CHROME, "PORT=8123", "MAP_PANE_TOKEN=key", "MAP_PANE_TIMEOUT_MS=20000", launcher, ""]);
 });
 
 test("macOS split types a short line and passes settings as the environment", { skip: process.platform === "win32" }, (t) => {
@@ -27,10 +27,10 @@ test("macOS split types a short line and passes settings as the environment", { 
   writeFileSync(join(bin, "osascript"), '#!/bin/sh\nshift\nprintf "%s\\0" "$1"\nshift 3\nprintf "%s\\0" "$@"\n', { mode: 0o755 });
   const launcher = fileURLToPath(new URL("../bin/map-pane", import.meta.url));
   // A long PATH must not reach the typed line: macOS drops a canonical-mode line over 1024 bytes.
-  const env = { PATH: bin + ":" + process.env.PATH + ":/x".repeat(600), CHROME: "/a path/chrome" };
+  const env = { PATH: bin + ":" + process.env.PATH + ":/x".repeat(600), CHROME: "/a path/chrome", PORT: "8123", MAP_PANE_TOKEN: "key", MAP_PANE_TIMEOUT_MS: "20000" };
   const [typed, ...vars] = execFileSync(launcher, ["--split"], { env, encoding: "utf8" }).split("\0");
   assert.ok(typed.length < 1024, typed);
-  assert.deepEqual(vars, ["PATH=" + env.PATH, "CHROME=" + env.CHROME, "MAP_PANE_PATH=" + env.PATH, ""]);
+  assert.deepEqual(vars, ["PATH=" + env.PATH, "CHROME=" + env.CHROME, "PORT=8123", "MAP_PANE_TOKEN=key", "MAP_PANE_TIMEOUT_MS=20000", "MAP_PANE_PATH=" + env.PATH, ""]);
   // Startup files that replace PATH (here: no node on it) must not stop the launcher.
   writeFileSync(join(bin, "node"), '#!/bin/sh\nprintf "%s" "$CHROME"\n', { mode: 0o755 });
   const shell = { PATH: "/usr/bin:/bin", MAP_PANE_PATH: env.PATH, CHROME: env.CHROME };

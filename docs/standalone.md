@@ -94,7 +94,7 @@ Each command prints JSON. A failed command prints an error and exits with status
 | `zoom [layer-id \| title]` | Shows all layers, or one layer. |
 | `remove <layer-id or title>` | Removes one layer. The other layers and the basemap stay. |
 | `reorder <layer-id or title> <top \| bottom \| index>` | Moves one layer in the drawing order. Index 0 is the bottom layer. The answer lists the layer ids from bottom to top. |
-| `update-layer <layer-id or title> [--title <name>] [--renderer <JSON>] [--labels <JSON>] [--filter <SQL>] [--opacity <0-1>] [--visible true\|false]` | Changes one layer without reloading its data. Give at least one option. `--labels` turns labels on. `--filter` sets the SQL where clause (feature, GeoJSON, CSV and GeoParquet layers). |
+| `update-layer <layer-id or title> [--title <name>] [--renderer <JSON>] [--labels <JSON>] [--filter <SQL>] [--opacity <0-1>] [--visible true\|false]` | Changes one layer without reloading its data. Give at least one option. `--labels` turns labels on. `--filter` sets the SQL where clause (feature, GeoJSON, CSV and GeoParquet layers); `--filter ''` clears it. |
 | `go_to location <place or address>` | Finds a country, state, city, ZIP code or address with the World Geocoding service. Prints the match, the score and the extent. |
 | `go_to coordinate <lat> <lon> [zoom]` | Centers on WGS84 degrees, latitude first. Keeps the zoom unless you give one (0 to 23). |
 | `screenshot <file.png>` | Writes a PNG of the map. The PNG has no legend. |
@@ -228,7 +228,7 @@ mappane/bin/map-command basemap arcgis/navigation
 - Only one `login` can wait at a time, because it listens on port 8766. Use `--redirect-uri` or `MAP_PANE_REDIRECT_URI` for another loopback port.
 - Pages that open later get the sign-in from the bridge. After a bridge restart, sign in again.
 - Login stays with the map selected at the start. Use the final portal URL. Requests that carry credentials refuse redirects.
-- A save runs on one page that confirmed the current login and applied every saved map change. If no page qualifies, wait for loading to finish or reload the map. The save keeps filters on local feature layers.
+- A save runs on one page that confirmed the current login and applied every saved map change. If no page qualifies, wait for loading to finish or reload the map. If the file or URL of a layer on the map is gone, only `clear` recovers. The save keeps filters on local feature layers.
 - A save that expires in the queue never starts. If a save times out or disconnects after it starts, check the portal before retrying. The item may already exist.
 
 ### Use the arcctl sign-in
@@ -343,7 +343,7 @@ Each bridge can have many pages open (panes, browsers). All pages of one bridge 
 | `MAP_PANE_REDIRECT_URI` | `http://127.0.0.1:8766/` | Loopback redirect for `login` |
 | `PORT` | `0` (a free port) | Port of a bridge that the launcher starts |
 
-`--split` sends `CHROME`, `MAP_PANE_DPR` and the four start-view variables to the new split.
+`--split` and `--tab` send `CHROME`, `PORT`, `MAP_PANE_SOCKET`, `MAP_PANE_DPR`, `MAP_PANE_TOKEN`, `MAP_PANE_TIMEOUT_MS` and the four start-view variables to the new terminal.
 The start-view variables apply only to a bridge that the launcher starts. A bad value stops the launcher.
 
 ## 11. Data rules and limits
@@ -372,6 +372,7 @@ The start-view variables apply only to a bridge that the launcher starts. A bad 
 | `--split` does nothing. | macOS refused the automation permission. | System Settings, Privacy & Security, Automation: allow your terminal to control Ghostty. |
 | `No running map found` | No bridge, or another `TMPDIR`. | Start `mappane/bin/map-pane --split`, or set `MAP_PANE_SOCKET`. |
 | `No map page is open` | The bridge runs, but no page shows the map. | Start `mappane/bin/map-pane --split` or `mappane/bin/map-pane --browser`. |
+| `the map did not answer`, with six or more map tabs open | A browser allows six connections to the map. Each tab uses one. | Close some map tabs. `--browser` opens a new tab each time. |
 | `needs a sign-in` | A basemap style or `save-webmap` with no token | Type `mappane/bin/map-command login`. |
 | `Port 8766 is busy` | Another `login` waits. | Finish it, or use `--redirect-uri`. |
 | `connect EPERM` in Codex | The sandbox blocks the socket. | Add `-c sandbox_workspace_write.network_access=true`. |

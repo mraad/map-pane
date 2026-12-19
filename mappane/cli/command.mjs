@@ -253,7 +253,8 @@ export async function run(argv, { stdin = process.stdin, socket } = {}) {
     const index = args.indexOf(`--${flag}`);
     if (index < 0) continue;
     const [, value] = args.splice(index, 2);
-    if (!value) throw new Error(`--${flag} needs a value`);
+    // An empty filter clears it.
+    if (value === undefined || (!value && flag !== "filter")) throw new Error(`--${flag} needs a value`);
     options[flag] = value;
   }
   for (const flag of ["renderer", "labels"]) {
